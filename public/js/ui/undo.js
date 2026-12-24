@@ -1,44 +1,57 @@
-import { refresh, render, syncData } from '../router.js';
-import { state } from '../state.js';
+import { refresh, render } from '../router.js';
+import { pendingDeletes, state, syncData } from '../state.js';
 import { toast } from './toast.js';
 
 const UNDO_WINDOW_MS = 5000;
-const pendingDeletes = new Set();
 
-window.addEventListener('pagehide', () => {
-  pendingDeletes.forEach((commit) => {
-    try { commit({ keepalive: true }); } catch {}
-  });
+function send(entry, opts) {
+  if (entry.sent) return Promise.resolve();
+  entry.sent = true;
+  return entry.commit(opts);
+}
+
+export async function finishPendingDeletes(opts) {
+  await Promise.allSettled([...pendingDeletes].map((entry) => send(entry, opts)));
   pendingDeletes.clear();
-});
+}
+
+window.addEventListener('pagehide', () => { finishPendingDeletes({ keepalive: true }); });
 
 window.addEventListener('pageshow', (e) => {
   if (e.persisted && state.me) refresh();
 });
 
 export function deleteWithUndo({ label, apply, revert, commit, rerender = render }) {
+  const entry = { apply, commit, sent: false };
+  pendingDeletes.add(entry);
   apply();
   rerender();
-  let undone = false;
-  pendingDeletes.add(commit);
+
   const timer = setTimeout(async () => {
-    pendingDeletes.delete(commit);
-    if (undone) return;
+    if (entry.sent) return;
+    let failed = false;
     try {
-      await commit();
+      await send(entry);
     } catch (err) {
+      failed = true;
       toast(err.message, 'error');
     }
-    try { await syncData(); } catch {}
+    pendingDeletes.delete(entry);
+    try {
+      await syncData();
+    } catch {
+      if (failed) revert();
+    }
     rerender();
   }, UNDO_WINDOW_MS);
+
   toast(label, 'success', {
     actionLabel: 'Undo',
     duration: UNDO_WINDOW_MS,
     onAction: () => {
-      undone = true;
+      if (entry.sent) return;
       clearTimeout(timer);
-      pendingDeletes.delete(commit);
+      pendingDeletes.delete(entry);
       revert();
       rerender();
     },

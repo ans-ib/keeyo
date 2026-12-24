@@ -3,8 +3,7 @@ import { CATALOG } from '../data/models.js';
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
 import { $, $$, esc } from '../lib/dom.js';
-import { syncData } from '../router.js';
-import { state } from '../state.js';
+import { state, syncData } from '../state.js';
 import { fieldError, openModal } from '../ui/modal.js';
 import { collapseRow, expandRow } from '../ui/rows.js';
 import { toast } from '../ui/toast.js';
@@ -13,6 +12,7 @@ import { deleteWithUndo } from '../ui/undo.js';
 const TYPES = ['vendor', 'model', 'form-factor', 'color'];
 const LABELS = { vendor: 'vendor', model: 'model', 'form-factor': 'form factor', color: 'color' };
 const TITLES = { vendor: 'Vendors', model: 'Models', 'form-factor': 'Form factors', color: 'Colors' };
+const MAX_LENGTH = { vendor: 80, model: 120, 'form-factor': 60 };
 
 function formFactorName(id) {
   const match = allFormFactors().find((f) => f.id === id);
@@ -146,7 +146,7 @@ function catalogModal(type, existing = null) {
       `<option value="${esc(f.id)}" ${f.id === (item.extra.formFactor || 'usb-a') ? 'selected' : ''}>${esc(f.name)}</option>`).join('');
     body = `
       <div class="field"><label>Vendor</label><select name="vendor">${vendorOpts}</select></div>
-      <div class="field"><label>Model name</label><input type="text" name="value" required maxlength="60" value="${esc(item.value)}" placeholder="e.g. YubiKey 5C NFC"></div>
+      <div class="field"><label>Model name</label><input type="text" name="value" required maxlength="${MAX_LENGTH.model}" value="${esc(item.value)}" placeholder="e.g. YubiKey 5C NFC"></div>
       <div class="field"><label>Form factor</label><select name="formFactor">${ffOpts}</select></div>
       <label class="check-line"><input type="checkbox" name="nfc" ${item.extra.nfc ? 'checked' : ''}><span>Has NFC</span></label>
       ${item.extra.aaguid ? `<div class="field field-gap"><label>Learned fingerprint</label><input type="text" value="${esc(item.extra.aaguid)}" readonly></div>` : ''}`;
@@ -157,7 +157,7 @@ function catalogModal(type, existing = null) {
   } else {
     body = `
       <div class="field"><label>Name</label>
-        <input type="text" name="value" required maxlength="60" value="${esc(item.value)}" placeholder="${type === 'vendor' ? 'e.g. HyperFIDO' : 'e.g. Keychain fob'}"></div>`;
+        <input type="text" name="value" required maxlength="${MAX_LENGTH[type]}" value="${esc(item.value)}" placeholder="${type === 'vendor' ? 'e.g. HyperFIDO' : 'e.g. Keychain fob'}"></div>`;
   }
 
   openModal({

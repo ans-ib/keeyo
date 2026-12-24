@@ -21,6 +21,7 @@
   animation: modalPop 0.22s cubic-bezier(0.2, 1.1, 0.4, 1) both;
 }
 
+.modal:focus { outline: none; }
 .modal.modal-wide { max-width: 560px; }
 
 .modal-overlay.closing { animation: fadeOut 0.16s ease forwards; }
@@ -69,7 +70,7 @@
   max-width: 360px;
 }
 
-.toast.error { background: var(--danger); color: #fff; }
+.toast.error { background: var(--danger); color: var(--danger-ink); }
 
 .toast-action {
   margin-left: 14px;

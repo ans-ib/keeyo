@@ -68,6 +68,14 @@ test('read-only tokens cannot write; write tokens can', async () => {
   assert.equal(ok.data.name, 'Via token');
 });
 
+test('a token backup never carries readable notes', async () => {
+  await call('/keys', { body: { name: 'With a note', formFactor: 'usb-a', secret: 'PIN 4711' } });
+  const backup = await call('/export', bearer(readToken.token));
+  assert.equal(backup.status, 200);
+  assert.equal(backup.data.keys.find((k) => k.name === 'With a note').secretOmitted, true);
+  assert.ok(!JSON.stringify(backup.data).includes('4711'));
+});
+
 test('tokens can never manage the account, other tokens, or admin settings', async () => {
   for (const [path, opts] of [
     ['/tokens', {}],
@@ -76,6 +84,9 @@ test('tokens can never manage the account, other tokens, or admin settings', asy
     ['/login-keys', {}],
     ['/me/password', { method: 'PUT', body: { current: 'x', next: 'testpass456' } }],
     ['/me/email', { method: 'PUT', body: { email: 'a@b.c' } }],
+    ['/me/profile', { method: 'PUT', body: { email: 'a@b.c' } }],
+    ['/me', { method: 'DELETE', body: { password: 'testpass123', deleteMembers: true } }],
+    ['/export', { method: 'POST', body: { password: 'testpass123' } }],
     ['/users', {}],
     ['/admin/sso', {}],
   ]) {

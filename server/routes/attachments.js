@@ -12,9 +12,8 @@ router.post('/keys/:id/attachments', (req, res) => {
 
 router.get('/attachments/:id', (req, res) => {
   const file = attachments.read(req.user.id, intId(req.params.id));
+  res.attachment(file.name);
   res.setHeader('Content-Type', file.mime);
-  res.setHeader('X-Content-Type-Options', 'nosniff');
-  res.setHeader('Content-Disposition', `attachment; filename="${file.name.replace(/["\\\r\n]/g, '_')}"`);
   res.send(Buffer.from(file.data));
 });
 

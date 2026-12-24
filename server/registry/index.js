@@ -6,6 +6,7 @@ const config = require('../config');
 const sources = require('./sources');
 
 const CACHE_FILE = path.join(config.dataDir, 'registry-cache.json');
+const CACHE_FORMAT = 2;
 const { offline, refreshDays } = config.registry;
 const CHECK_INTERVAL_MS = 6 * 3600 * 1000;
 
@@ -22,7 +23,7 @@ function load() {
 }
 
 function isStale() {
-  if (!registry.fetchedAt) return true;
+  if (!registry.fetchedAt || registry.format !== CACHE_FORMAT) return true;
   return Date.now() - new Date(registry.fetchedAt).getTime() > refreshDays * 86400000;
 }
 
@@ -38,14 +39,14 @@ async function fetchAll() {
   try {
     const mds = await sources.fetchMds();
     for (const [id, entry] of Object.entries(mds)) {
-      entries[id] = { name: entry.name, icon: entry.icon || (entries[id] && entries[id].icon) || '' };
+      entries[id] = { ...entry, icon: entry.icon || (entries[id] && entries[id].icon) || '' };
     }
     loaded.push('fido-mds');
   } catch (err) {
     console.warn('Registry: FIDO MDS fetch failed:', err.message);
   }
   if (loaded.length === 0) throw new Error('Could not reach any registry source — check the server\'s internet access');
-  return { fetchedAt: new Date().toISOString(), entries, sources: loaded };
+  return { format: CACHE_FORMAT, fetchedAt: new Date().toISOString(), entries, sources: loaded };
 }
 
 function refresh() {

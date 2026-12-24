@@ -1,11 +1,14 @@
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
 import { $, $$, esc } from '../lib/dom.js';
+import { exportBackup, importBackup } from '../forms/backup.js';
 import { exportCSV, printRegister } from '../print-export.js';
-import { boot, refresh } from '../router.js';
+import { boot } from '../router.js';
 import { state } from '../state.js';
 import { confirmDialog, fieldError, openModal } from '../ui/modal.js';
+import { leave } from '../ui/shell.js';
 import { toast } from '../ui/toast.js';
+import { finishPendingDeletes } from '../ui/undo.js';
 import { bindCatalogSection, viewCatalogSection } from './settings-catalog.js';
 import { loadLoginKeys, loadMfaStatus, loadSmtpConfig, loadSsoConfig, loginKeyModal } from './settings-security.js';
 import { bindTokens, viewTokens } from './settings-tokens.js';
@@ -88,8 +91,9 @@ function viewAccount() {
     </section>` : ''}
     <section class="settings-section">
       <h2>Backup</h2>
+      <p class="section-desc">Only the JSON file can be imported again. It includes files and the logbook.</p>
       <div class="settings-actions">
-        <a class="btn" href="/api/export">${I.download} Export JSON</a>
+        <button class="btn" id="export-btn">${I.download} Export JSON</button>
         <button class="btn" id="csv-btn">${I.download} Export CSV</button>
         <button class="btn" id="pdf-btn" title="Opens the print dialog — choose Save as PDF">${I.print} Export PDF</button>
       </div>
@@ -98,7 +102,7 @@ function viewAccount() {
       <h2>Danger area</h2>
       <div class="danger-area">
         <span class="icon">${I.warn}</span>
-        <div class="text"><b>Import a backup</b><p>Replaces every key, service and registration with the contents of the file. Attachments are not part of backups and will be deleted.</p></div>
+        <div class="text"><b>Import a backup</b><p>Replaces everything in your register with the contents of a JSON backup.</p></div>
         <button class="btn btn-danger" id="import-btn">Import backup…</button>
         <input type="file" id="import-file" accept="application/json,.json" hidden>
       </div>
@@ -142,7 +146,7 @@ function viewSso() {
   return `
     <section class="settings-section">
       <h2>OpenID Connect</h2>
-      <p class="section-desc">Sign in through Authentik, Authelia, Keycloak or any other OIDC provider. Accounts are matched by username.</p>
+      <p class="section-desc">Sign in through Authentik, Authelia, Keycloak or any other OIDC provider. Accounts are matched by username, or by verified email if the provider sends no username.</p>
       <div id="sso-config"><p class="muted small">Loading…</p></div>
     </section>`;
 }
@@ -167,11 +171,26 @@ function editProfileModal() {
         ${me.sso ? '<div class="hint">Managed by your identity provider.</div>' : ''}</div>
       <div class="field"><label>Email</label>
         <input type="email" name="email" value="${esc(me.email || '')}" autocomplete="email" placeholder="you@example.com">
-        <div class="hint">Used for password-reset links once email is configured.</div></div>`,
+        <div class="hint">Used for password-reset links once email is configured.</div></div>
+      ${me.sso ? '' : `
+      <div class="field" id="confirm-email" hidden><label>Current password</label>
+        <input type="password" name="password" autocomplete="current-password" required>
+        <div class="hint">Needed to change where reset links are sent.</div></div>`}`,
+    onOpen: (form) => {
+      const confirm = $('#confirm-email', form);
+      if (!confirm) return;
+      form.email.addEventListener('input', () => {
+        confirm.hidden = form.email.value.trim() === (me.email || '');
+      });
+    },
     onSubmit: async (form) => {
       const r = await api('/me/profile', {
         method: 'PUT',
-        body: { username: form.username.value.trim(), email: form.email.value.trim() },
+        body: {
+          username: form.username.value.trim(),
+          email: form.email.value.trim(),
+          password: form.password ? form.password.value : undefined,
+        },
       });
       state.me.username = r.username;
       state.me.email = r.email;
@@ -220,6 +239,7 @@ async function deleteAccountModal() {
         ? '<div class="field field-gap"><label>Type your username to confirm</label><input type="text" name="confirm" autocomplete="off" required></div>'
         : '<div class="field field-gap"><label>Your password</label><input type="password" name="password" autocomplete="current-password" required></div>'}`,
     onSubmit: async (form) => {
+      await finishPendingDeletes();
       await api('/me', {
         method: 'DELETE',
         body: {
@@ -229,7 +249,7 @@ async function deleteAccountModal() {
         },
       });
       toast('Account deleted');
-      state.me = null;
+      await leave();
       boot();
     },
   });
@@ -246,34 +266,14 @@ export function bindSettings(section) {
     const pwBtn = $('#change-pw-btn');
     if (pwBtn) pwBtn.addEventListener('click', changePasswordModal);
     $('#delete-account-btn').addEventListener('click', deleteAccountModal);
+    $('#export-btn').addEventListener('click', exportBackup);
     $('#csv-btn').addEventListener('click', exportCSV);
     $('#pdf-btn').addEventListener('click', printRegister);
     $('#import-btn').addEventListener('click', () => $('#import-file').click());
-    $('#import-file').addEventListener('change', async (e) => {
+    $('#import-file').addEventListener('change', (e) => {
       const file = e.target.files[0];
       e.target.value = '';
-      if (!file) return;
-      let data;
-      try {
-        data = JSON.parse(await file.text());
-      } catch {
-        toast('That file is not valid JSON', 'error');
-        return;
-      }
-      const ok = await confirmDialog({
-        title: 'Import backup?',
-        message: `This will <b>replace</b> all your current keys, services and registrations with the contents of <b>${esc(file.name)}</b>.<br><br>
-          File attachments are not part of JSON backups — <b>your current attachments will be deleted</b>.`,
-        confirmLabel: 'Replace my data',
-      });
-      if (!ok) return;
-      try {
-        await api('/import', { body: { data } });
-        toast('Backup imported');
-        refresh();
-      } catch (err) {
-        toast(err.message, 'error');
-      }
+      if (file) importBackup(file);
     });
   }
 
@@ -294,20 +294,43 @@ export function bindSettings(section) {
   if (section === 'email') loadSmtpConfig();
 }
 
+async function changeRole(user) {
+  const ok = await confirmDialog({
+    title: user.isAdmin ? `Make "${user.username}" a member?` : `Make "${user.username}" an administrator?`,
+    message: user.isAdmin
+      ? 'They can no longer manage users, single sign-on or email. Their own register is not affected.'
+      : 'They will be able to add and delete accounts and change the sign-in and email settings. Everyone\'s register stays private.',
+    confirmLabel: user.isAdmin ? 'Make member' : 'Make administrator',
+    danger: false,
+  });
+  if (!ok) return;
+  try {
+    await api(`/users/${user.id}`, { method: 'PUT', body: { isAdmin: !user.isAdmin } });
+    toast(`${user.username} is now ${user.isAdmin ? 'a member' : 'an administrator'}`);
+  } catch (err) {
+    toast(err.message, 'error');
+  }
+  loadUsers();
+}
+
 async function loadUsers() {
   const box = $('#user-list');
   if (!box) return;
   const users = await api('/users');
   if (!$('#user-list')) return;
   box.innerHTML = `
-    <div class="table-head"><span class="grow">Username</span><span class="col-role">Role</span><span class="col-actions"></span></div>
+    <div class="table-head"><span class="grow">Username</span><span class="col-role">Role</span><span class="col-actions-2"></span></div>
     ${users.map((u) => `
     <div class="row">
       <span class="avatar sm">${esc(u.username.charAt(0).toUpperCase())}</span>
       <div class="row-main"><div class="row-title">${esc(u.username)}${u.id === state.me.id ? '<span class="muted small">you</span>' : ''}</div></div>
       <span class="col-role">${u.isAdmin ? '<span class="chip accent">Admin</span>' : '<span class="chip">Member</span>'}</span>
-      <span class="col-actions">${u.id !== state.me.id ? `<button class="btn-icon danger" data-del-user="${u.id}" data-del-name="${esc(u.username)}" title="Delete user">${I.trash}</button>` : ''}</span>
+      <span class="col-actions-2">${u.id !== state.me.id ? `
+        <button class="btn-icon" data-role-user="${u.id}" title="${u.isAdmin ? 'Make member' : 'Make administrator'}">${u.isAdmin ? I.user : I.shield}</button>
+        <button class="btn-icon danger" data-del-user="${u.id}" data-del-name="${esc(u.username)}" title="Delete user">${I.trash}</button>` : ''}</span>
     </div>`).join('')}`;
+  $$('[data-role-user]', box).forEach((b) =>
+    b.addEventListener('click', () => changeRole(users.find((u) => u.id === Number(b.dataset.roleUser)))));
   $$('[data-del-user]', box).forEach((b) =>
     b.addEventListener('click', async () => {
       const ok = await confirmDialog({

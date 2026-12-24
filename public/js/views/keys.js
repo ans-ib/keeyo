@@ -3,18 +3,18 @@ import { keyModal } from '../forms/key-form.js';
 import { I } from '../icons.js';
 import { $, $$, esc } from '../lib/dom.js';
 import { STALE_DAYS, STATUS_LABEL, regsForKey, serviceById, staleKeys, state } from '../state.js';
-import { keyArt, keyVisual, tagNo } from '../ui/key-art.js';
+import { keyArt, keyHref, keyVisual, tagNo } from '../ui/key-art.js';
 
 const FILTERS = ['all', 'active', 'backup', 'lost', 'retired'];
 
+const containsText = (q, ...values) => values.join(' ').toLowerCase().includes(q);
+
 function keyMatchesSearch(key, q) {
-  if (!q) return { match: true };
-  const hay = `${key.name} ${key.vendor} ${key.model} ${key.serial}`.toLowerCase();
-  if (hay.includes(q)) return { match: true };
-  const svcHit = regsForKey(key.id)
-    .map((r) => serviceById(r.serviceId))
-    .find((s) => s && s.name.toLowerCase().includes(q));
-  if (svcHit) return { match: true, via: svcHit.name };
+  if (!q || containsText(q, tagNo(key), key.name, key.vendor, key.model, key.serial, key.notes)) return { match: true };
+  for (const reg of regsForKey(key.id)) {
+    const svc = serviceById(reg.serviceId);
+    if (svc && containsText(q, svc.name, reg.account, reg.notes)) return { match: true, via: svc.name };
+  }
   return { match: false };
 }
 
@@ -35,10 +35,10 @@ function cardHTML({ key, via }, idx) {
   const nTotp = regs.filter((r) => r.kind === 'totp').length;
   const inactive = key.status === 'lost' || key.status === 'retired';
   return `
-    <div class="key-card ${inactive ? 'is-inactive' : ''}" data-key-id="${key.id}" style="--key-color:${esc(key.color)};--i:${Math.min(idx, 12)}">
+    <a class="key-card ${inactive ? 'is-inactive' : ''}" href="${keyHref(key)}" style="--key-color:${esc(key.color)};--i:${Math.min(idx, 12)}">
       <div class="key-card-top">
         <span class="key-color"></span>
-        <span class="tag-no">${tagNo(key.id)}</span>
+        <span class="tag-no">${tagNo(key)}</span>
         <span class="grow"></span>
         <span class="status-badge status-${esc(key.status)}">${STATUS_LABEL[key.status]}</span>
       </div>
@@ -52,7 +52,7 @@ function cardHTML({ key, via }, idx) {
         ${regs.length === 0 ? '<span class="chip">empty</span>' : ''}
         ${via ? `<span class="chip ok">has ${esc(via)}</span>` : ''}
       </div>
-    </div>`;
+    </a>`;
 }
 
 function gridHTML() {
@@ -68,7 +68,7 @@ function gridHTML() {
   return `
     <div class="key-grid">
       ${matches.map(cardHTML).join('')}
-      <div class="key-card add-card" data-add-key style="--i:${Math.min(matches.length, 13)}">${I.plus}<span>Register new key</span></div>
+      <button type="button" class="key-card add-card" data-add-key style="--i:${Math.min(matches.length, 13)}">${I.plus}<span>Register new key</span></button>
     </div>
     ${matches.length === 0 ? '<div class="empty-state"><p>No keys match.</p></div>' : ''}`;
 }
@@ -81,14 +81,14 @@ function bannersHTML() {
     .filter((x) => x.n > 0);
   if (lostPending.length) {
     banner += `<div class="notice-strip danger-strip">${I.warn}
-      <span>Lost ${lostPending.map((x) => `${tagNo(x.k.id)} “${esc(x.k.name)}” still trusted by ${x.n} service${x.n > 1 ? 's' : ''}`).join(' · ')}</span>
-      <a href="#/keys/${lostPending[0].k.id}">Open checklist</a></div>`;
+      <span>Lost ${lostPending.map((x) => `${tagNo(x.k)} “${esc(x.k.name)}” still trusted by ${x.n} service${x.n > 1 ? 's' : ''}`).join(' · ')}</span>
+      <a href="${keyHref(lostPending[0].k)}">Open checklist</a></div>`;
   }
   const stale = staleKeys();
   if (stale.length) {
     banner += `<div class="notice-strip">${I.warn}
-      <span>${stale.length === 1 ? `${tagNo(stale[0].id)} “${esc(stale[0].name)}” hasn't` : `${stale.length} keys haven't`} been tested in ${STALE_DAYS / 30}+ months — plug in and confirm ${stale.length === 1 ? 'it still works' : 'they still work'}</span>
-      <a href="#/keys/${stale[0].id}">Open key</a></div>`;
+      <span>${stale.length === 1 ? `${tagNo(stale[0])} “${esc(stale[0].name)}” hasn't` : `${stale.length} keys haven't`} been tested in ${STALE_DAYS / 30}+ months — plug in and confirm ${stale.length === 1 ? 'it still works' : 'they still work'}</span>
+      <a href="${keyHref(stale[0])}">Open key</a></div>`;
   }
   return banner;
 }
@@ -123,8 +123,6 @@ export function viewKeys() {
 
 function bindGrid(host) {
   $$('[data-add-key]', host).forEach((b) => b.addEventListener('click', () => keyModal()));
-  $$('[data-key-id]', host).forEach((card) =>
-    card.addEventListener('click', () => { location.hash = `#/keys/${card.dataset.keyId}`; }));
 }
 
 function renderGrid() {

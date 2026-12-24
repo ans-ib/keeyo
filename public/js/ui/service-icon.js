@@ -4,7 +4,7 @@ export function serviceIconHTML(svc, cls = '') {
   const name = svc.name || '?';
   const icon = svc.icon || '';
   const initial = name.trim().charAt(0) || '?';
-  const hue = hashHue(initial.toLowerCase());
+  const hue = hashHue(name.trim().toLowerCase());
   const letter = esc(initial.toUpperCase());
   const letterStyle = `background:hsl(${hue} 48% 72%);color:rgba(20,18,10,0.8)`;
 

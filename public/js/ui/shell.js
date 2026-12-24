@@ -1,10 +1,12 @@
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
 import { $, $$, esc } from '../lib/dom.js';
+import { forgetOfflineCopy } from '../lib/offline-cache.js';
 import { boot } from '../router.js';
 import { state } from '../state.js';
 import { THEMES, applyTheme, currentTheme } from '../theme.js';
-import { bindValidation } from './forms.js';
+import { bindValidation, linkLabels } from './forms.js';
+import { finishPendingDeletes } from './undo.js';
 
 export const app = $('#app');
 
@@ -69,6 +71,12 @@ function closeUserMenu({ focusButton = false } = {}) {
   }, POPOVER_OUT_MS);
 }
 
+export async function leave() {
+  state.me = null;
+  history.replaceState(null, '', location.pathname);
+  await forgetOfflineCopy();
+}
+
 export function shell(content, active, anim = false) {
   const main = $('main.page');
   if (main && $('.rail') && app.dataset.user === state.me.username) {
@@ -120,13 +128,11 @@ export function shell(content, active, anim = false) {
 
   $('#logout-btn').addEventListener('click', async () => {
     closeUserMenu();
+    await finishPendingDeletes();
     const r = await api('/logout', { method: 'POST', body: {} });
-    if (r.redirect) {
-      location.href = r.redirect;
-      return;
-    }
-    state.me = null;
-    boot();
+    await leave();
+    if (r.redirect) location.href = r.redirect;
+    else boot();
   });
 }
 
@@ -148,5 +154,8 @@ export function authShell(inner) {
         ${inner}
       </div>
     </div>`;
-  $$('form', app).forEach(bindValidation);
+  $$('form', app).forEach((form) => {
+    bindValidation(form);
+    linkLabels(form);
+  });
 }

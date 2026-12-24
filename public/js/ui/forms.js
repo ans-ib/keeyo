@@ -1,6 +1,30 @@
 import { $$ } from '../lib/dom.js';
 
 const NOTE_OUT_MS = 200;
+const OWN_CONTROL = ':scope > input, :scope > select, :scope > textarea, :scope > .combo > input';
+
+let lastId = 0;
+
+function idFor(el) {
+  if (!el.id) el.id = `field-${++lastId}`;
+  return el.id;
+}
+
+export function linkLabels(root) {
+  $$('.field', root).forEach((field) => {
+    const label = field.querySelector(':scope > label');
+    if (!label) return;
+    const control = field.querySelector(OWN_CONTROL);
+    if (control) {
+      label.htmlFor = idFor(control);
+      return;
+    }
+    const group = label.nextElementSibling;
+    if (!group || !group.matches('div')) return;
+    group.setAttribute('role', 'group');
+    group.setAttribute('aria-labelledby', idFor(label));
+  });
+}
 
 export function fieldError(field, message) {
   const err = new Error(message);
@@ -32,12 +56,14 @@ export function markInvalid(control, message) {
   }
   clearTimeout(note.removeTimer);
   note.firstElementChild.textContent = message;
+  control.setAttribute('aria-describedby', idFor(note));
   note.classList.add('open');
 }
 
 export function clearInvalid(control) {
   control.classList.remove('invalid');
   control.removeAttribute('aria-invalid');
+  control.removeAttribute('aria-describedby');
   const note = fieldOf(control).querySelector('.field-error');
   if (!note) return;
   note.classList.remove('open');

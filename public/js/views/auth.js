@@ -1,11 +1,17 @@
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
 import { $, $$, b64urlToBuf, bufToB64url, esc } from '../lib/dom.js';
-import { render } from '../router.js';
+import { canUseSecurityKeys, descriptorsFor, explainKeyError, requireSecurityKeys } from '../lib/webauthn.js';
+import { rememberRoute, render } from '../router.js';
 import { loadData, state } from '../state.js';
 import { authShell } from '../ui/shell.js';
 import { fieldError, hideError, showError, validateRequired } from '../ui/forms.js';
 import { toast } from '../ui/toast.js';
+
+async function enter() {
+  await loadData();
+  render();
+}
 
 export function renderSetup() {
   authShell(`
@@ -30,9 +36,7 @@ export function renderSetup() {
     }
     try {
       await api('/setup', { body: { username: f.username.value, password: f.password.value } });
-      await loadData();
-      location.hash = '#/keys';
-      render();
+      await enter();
     } catch (err) {
       showError(f, err);
     }
@@ -59,6 +63,8 @@ export function renderLogin() {
       <div class="sso-divider"><span>or</span></div>
       <a class="btn sso-btn" href="/api/oidc/login">Continue with ${esc(state.sso.name)}</a>` : ''}
     </form>`);
+
+  $$('.sso-btn').forEach((link) => link.addEventListener('click', rememberRoute));
 
   const forgot = $('#forgot-pw');
   if (forgot) forgot.addEventListener('click', renderResetRequest);
@@ -88,9 +94,7 @@ export function renderLogin() {
         renderMfa(res);
         return;
       }
-      await loadData();
-      location.hash = '#/keys';
-      render();
+      await enter();
     } catch (err) {
       showError(f, err);
     }
@@ -162,16 +166,14 @@ export function renderResetComplete(token) {
 
 function renderMfa(mfa) {
   const m = mfa.methods || { webauthn: true, totp: false, recovery: false };
-  renderMfaMethod(mfa, m.webauthn ? 'webauthn' : 'totp');
+  renderMfaMethod(mfa, m.webauthn && (canUseSecurityKeys() || !m.totp) ? 'webauthn' : 'totp');
 }
 
 async function finishMfaLogin(res) {
   if (typeof res.recoveryRemaining === 'number' && res.recoveryRemaining <= 2) {
     toast(`Only ${res.recoveryRemaining} recovery code${res.recoveryRemaining === 1 ? '' : 's'} left — generate a new set in Settings`, 'error', { duration: 8000 });
   }
-  await loadData();
-  location.hash = '#/keys';
-  render();
+  await enter();
 }
 
 function renderMfaMethod(mfa, method) {
@@ -244,10 +246,11 @@ function renderMfaMethod(mfa, method) {
     btn.disabled = true;
     btn.textContent = 'Touch your key…';
     try {
+      requireSecurityKeys();
       const assertion = await navigator.credentials.get({
         publicKey: {
           challenge: b64urlToBuf(mfa.challenge),
-          allowCredentials: mfa.credentialIds.map((id) => ({ type: 'public-key', id: b64urlToBuf(id) })),
+          allowCredentials: descriptorsFor(mfa.credentialIds),
           userVerification: 'preferred',
           timeout: 60000,
         },
@@ -264,9 +267,7 @@ function renderMfaMethod(mfa, method) {
       });
       await finishMfaLogin(res);
     } catch (err) {
-      box.textContent = err.name === 'NotAllowedError'
-        ? 'Cancelled or timed out — try again.'
-        : (err.status === 400 ? 'Challenge expired — go back and sign in again.' : err.message);
+      box.textContent = err.status === 400 ? 'Challenge expired — go back and sign in again.' : explainKeyError(err);
       box.classList.add('visible');
       btn.disabled = false;
       btn.textContent = 'Use security key';

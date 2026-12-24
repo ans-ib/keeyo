@@ -7,6 +7,7 @@ const { requireAuth, requireSession, requireAdmin } = require('../middleware/req
 const users = require('../auth/users');
 const sessions = require('../auth/sessions');
 const oidc = require('../auth/oidc');
+const origins = require('../auth/origins');
 const sso = require('../auth/sso');
 
 const router = express.Router();
@@ -23,7 +24,7 @@ router.get('/oidc/login', asyncRoute(async (req, res) => {
     return;
   }
   const disco = await oidc.discover(cfg);
-  const flow = oidc.beginFlow(`${req.protocol}://${req.get('host')}/api/oidc/callback`);
+  const flow = oidc.beginFlow(`${origins.forRedirect(req)}/api/oidc/callback`);
   res.redirect(oidc.authorizationUrl(disco, cfg, flow));
 }));
 

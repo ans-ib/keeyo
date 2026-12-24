@@ -1,22 +1,21 @@
-import { $, esc } from './lib/dom.js';
+import { $, esc, saveFile } from './lib/dom.js';
 import { KIND_LABEL, STATUS_LABEL, regsForKey, serviceById, state } from './state.js';
-import { barcodeSVG, qrSVG, tagNo } from './ui/key-art.js';
+import { keyHref, qrSVG, tagNo } from './ui/key-art.js';
 
 export function printTag(key) {
-  const url = `${location.origin}/#/keys/${key.id}`;
+  const url = `${location.origin}/${keyHref(key)}`;
   $('#print-root').innerHTML = `
     <div class="print-tag">
       <div class="pt-head">
         <span class="pt-hole"></span>
         <span class="pt-brand">KEEYO · EQUIPMENT REGISTER</span>
-        <span class="pt-no">${tagNo(key.id)}</span>
+        <span class="pt-no">${tagNo(key)}</span>
       </div>
       <div class="pt-body">
         <div class="pt-info">
           <div class="pt-name">${esc(key.name)}</div>
           <div class="pt-model">${esc([key.vendor, key.model].filter(Boolean).join(' / ') || 'model unknown')}</div>
           ${key.serial ? `<div class="pt-model">SN ${esc(key.serial)}</div>` : ''}
-          <div class="pt-barcode">${barcodeSVG(key.id, 110, 22)}</div>
         </div>
         <div class="pt-qr">${qrSVG(url)}</div>
       </div>
@@ -42,7 +41,7 @@ export function printRegister() {
         <tbody>
           ${rows.map(({ k, r, svc }) => `
             <tr>
-              <td>${tagNo(k.id)}</td>
+              <td>${tagNo(k)}</td>
               <td>${esc(k.name)}</td>
               <td>${esc([k.vendor, k.model].filter(Boolean).join(' '))}</td>
               <td>${esc(STATUS_LABEL[k.status])}</td>
@@ -61,17 +60,13 @@ export function exportCSV() {
   const lines = [head];
   for (const k of state.keys) {
     const regs = regsForKey(k.id);
-    if (!regs.length) lines.push([tagNo(k.id), k.name, k.vendor, k.model, k.serial, k.status, '', '', '', '', '']);
+    if (!regs.length) lines.push([tagNo(k), k.name, k.vendor, k.model, k.serial, k.status, '', '', '', '', '']);
     for (const r of regs) {
       const svc = serviceById(r.serviceId);
-      lines.push([tagNo(k.id), k.name, k.vendor, k.model, k.serial, k.status,
+      lines.push([tagNo(k), k.name, k.vendor, k.model, k.serial, k.status,
         svc ? svc.name : '', r.kind, r.account, r.totpApp, r.revoked ? 'yes' : 'no']);
     }
   }
   const csv = lines.map((row) => row.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' }));
-  a.download = `keeyo-register-${new Date().toISOString().slice(0, 10)}.csv`;
-  a.click();
-  URL.revokeObjectURL(a.href);
+  saveFile(new Blob([csv], { type: 'text/csv' }), `keeyo-register-${new Date().toISOString().slice(0, 10)}.csv`);
 }

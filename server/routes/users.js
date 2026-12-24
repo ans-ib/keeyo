@@ -21,6 +21,16 @@ router.post('/users', (req, res) => {
   res.json({ ok: true });
 });
 
+router.put('/users/:id', (req, res) => {
+  const id = intId(req.params.id);
+  const { isAdmin } = req.body || {};
+  if (typeof isAdmin !== 'boolean') throw new ApiError(400, 'Choose a role');
+  if (id === req.user.id) throw new ApiError(400, 'You cannot change your own role — ask another administrator');
+  if (!users.exists(id)) throw new ApiError(404, 'User not found');
+  users.setAdmin(id, isAdmin);
+  res.json({ ok: true });
+});
+
 router.delete('/users/:id', (req, res) => {
   const id = intId(req.params.id);
   if (id === req.user.id) throw new ApiError(400, 'You cannot delete your own account');

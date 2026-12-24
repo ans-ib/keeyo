@@ -99,6 +99,58 @@ test('re-pairing is blocked while a secret exists and allowed once it is cleared
   assert.equal(restore.status, 200);
 });
 
+test('a known credential id with another public key does not unlock the note', async () => {
+  const attacker = makeAuthenticator();
+  const swap = await call(`/keys/${keyId}`, {
+    method: 'PUT',
+    body: { ...KEY_BODY, credential: { id: authr.credentialId, publicKey: attacker.spkiB64, alg: -7 } },
+  });
+  assert.equal(swap.status, 403);
+
+  const unpaired = await call('/keys', { body: { ...KEY_BODY, name: 'Unpaired', secret: 'PIN 9' } });
+  const pair = await call(`/keys/${unpaired.data.id}`, {
+    method: 'PUT',
+    body: { ...KEY_BODY, name: 'Unpaired', credential: { id: attacker.credentialId, publicKey: attacker.spkiB64, alg: -7 } },
+  });
+  assert.equal(pair.status, 403, 'a note on an unpaired key cannot be claimed by pairing one');
+
+  const same = await call(`/keys/${keyId}`, {
+    method: 'PUT',
+    body: { ...KEY_BODY, credential: { id: authr.credentialId, publicKey: authr.spkiB64, alg: -7 } },
+  });
+  assert.equal(same.status, 200, 'the same pairing may be sent again');
+  assert.equal(same.data.hasSecret, 1);
+});
+
+test('key numbers are permanent and never handed out twice', async () => {
+  const first = (await call('/keys', { body: { ...KEY_BODY, name: 'First' } })).data;
+  const second = (await call('/keys', { body: { ...KEY_BODY, name: 'Second' } })).data;
+  assert.equal(second.tagNo, first.tagNo + 1);
+  await call(`/keys/${second.id}`, { method: 'DELETE' });
+  const third = (await call('/keys', { body: { ...KEY_BODY, name: 'Third' } })).data;
+  assert.equal(third.tagNo, second.tagNo + 1, 'the number of a deleted key stays retired');
+  const edited = (await call(`/keys/${first.id}`, { method: 'PUT', body: { ...KEY_BODY, name: 'Renamed', tagNo: 1 } })).data;
+  assert.equal(edited.tagNo, first.tagNo);
+});
+
+test('every member starts at number one', async () => {
+  await call('/users', { body: { username: 'member', password: 'memberpass1' } });
+  const adminCookie = server.cookie;
+  server.cookie = '';
+  await call('/login', { body: { username: 'member', password: 'memberpass1' } });
+  assert.equal((await call('/keys', { body: KEY_BODY })).data.tagNo, 1);
+  server.cookie = adminCookie;
+});
+
+test('the scanned passkey capacity is stored and survives edits that leave it out', async () => {
+  const key = (await call('/keys', { body: { ...KEY_BODY, passkeySlots: 100 } })).data;
+  assert.equal(key.passkeySlots, 100);
+  const edited = (await call(`/keys/${key.id}`, { method: 'PUT', body: KEY_BODY })).data;
+  assert.equal(edited.passkeySlots, 100);
+  const odd = (await call('/keys', { body: { ...KEY_BODY, passkeySlots: 'lots' } })).data;
+  assert.equal(odd.passkeySlots, 0);
+});
+
 test('verify stamps the key and the logbook records everything', async () => {
   const v = await call(`/keys/${keyId}/verify`, { method: 'POST', body: {} });
   assert.equal(v.status, 200);
@@ -131,6 +183,36 @@ test('attachments round-trip and are size-capped', async () => {
   const del = await call(`/attachments/${up.data.id}`, { method: 'DELETE' });
   assert.equal(del.status, 200);
   assert.equal((await call(`/attachments/${up.data.id}`, { raw: true })).status, 404);
+});
+
+test('attachments keep their names in any language and never break the download', async () => {
+  for (const name of ['إيصال.pdf', '領収書 2025.pdf', 'key 🔑 "photo".jpg', 'plain.txt']) {
+    const up = await call(`/keys/${keyId}/attachments`, {
+      body: { name, mime: 'text/plain', data: Buffer.from(name).toString('base64') },
+    });
+    assert.equal(up.status, 200);
+    const res = await call(`/attachments/${up.data.id}`, { raw: true });
+    assert.equal(res.status, 200, name);
+    assert.equal(await res.text(), name);
+    const header = res.headers.get('content-disposition');
+    const encoded = /filename\*=UTF-8''([^;]+)/.exec(header);
+    const sent = encoded ? decodeURIComponent(encoded[1]) : /filename="?([^"]+)"?/.exec(header)[1];
+    assert.equal(sent, name);
+    await call(`/attachments/${up.data.id}`, { method: 'DELETE' });
+  }
+});
+
+test('a file type that is not one is replaced by a safe default', async () => {
+  const up = await call(`/keys/${keyId}/attachments`, {
+    body: { name: 'notes.txt', mime: 'text/plain\r\nX-Injected: 1', data: 'aGk=' },
+  });
+  assert.equal(up.status, 200);
+  assert.equal(up.data.mime, 'application/octet-stream');
+  const { db } = require('../server/db');
+  db.prepare('UPDATE attachments SET mime = ? WHERE id = ?').run('مستند', up.data.id);
+  const res = await call(`/attachments/${up.data.id}`, { raw: true });
+  assert.equal(res.status, 200, 'rows stored before the check still download');
+  assert.equal(res.headers.get('content-type'), 'application/octet-stream');
 });
 
 test('deleting a key removes it', async () => {

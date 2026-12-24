@@ -119,8 +119,27 @@ test('authenticator app: setup, confirm and sign in with a code', async () => {
   assert.equal(again.status, 200, 'method fallback works on the same mfa token');
 });
 
+test('an authenticator app that is on cannot be replaced without turning it off first', async () => {
+  const setup = await call('/account/totp/setup', { method: 'POST', body: {} });
+  assert.equal(setup.status, 400);
+  assert.match(setup.data.error, /already set up/);
+});
+
+test('weakening sign-in needs the password, not just a session', async () => {
+  const [loginKey] = (await call('/login-keys')).data;
+  for (const password of [undefined, 'wrong-password']) {
+    assert.equal((await call('/account/recovery-codes', { method: 'POST', body: { password } })).status, 400);
+    assert.equal((await call('/account/totp', { method: 'DELETE', body: { password } })).status, 400);
+    assert.equal((await call(`/login-keys/${loginKey.id}`, { method: 'DELETE', body: { password } })).status, 400);
+  }
+  const status = (await call('/account/mfa')).data;
+  assert.equal(status.totpEnabled, true);
+  assert.equal(status.loginKeys, 1);
+  assert.equal(status.recovery.total, 0);
+});
+
 test('recovery codes: generate, single-use sign-in, regeneration invalidates', async () => {
-  const gen = await call('/account/recovery-codes', { method: 'POST', body: {} });
+  const gen = await call('/account/recovery-codes', { method: 'POST', body: { password: PASSWORD } });
   assert.equal(gen.status, 200);
   assert.equal(gen.data.codes.length, 10);
   assert.match(gen.data.codes[0], /^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
@@ -137,7 +156,7 @@ test('recovery codes: generate, single-use sign-in, regeneration invalidates', a
   const ok2 = await call('/login/mfa', { body: { mfaToken: step2.data.mfaToken, recoveryCode: gen.data.codes[1] } });
   assert.equal(ok2.status, 200);
 
-  const gen2 = await call('/account/recovery-codes', { method: 'POST', body: {} });
+  const gen2 = await call('/account/recovery-codes', { method: 'POST', body: { password: PASSWORD } });
   const step3 = await passwordStep();
   const old = await call('/login/mfa', { body: { mfaToken: step3.data.mfaToken, recoveryCode: gen.data.codes[2] } });
   assert.equal(old.status, 401, 'regeneration must invalidate the old set');
@@ -146,20 +165,21 @@ test('recovery codes: generate, single-use sign-in, regeneration invalidates', a
 });
 
 test('recovery codes are wiped when the last second factor is removed', async () => {
-  const off = await call('/account/totp', { method: 'DELETE' });
+  const off = await call('/account/totp', { method: 'DELETE', body: { password: PASSWORD } });
   assert.equal(off.status, 200);
   let s = await call('/account/mfa');
   assert.equal(s.data.totpEnabled, false);
   assert.ok(s.data.recovery.remaining > 0, 'codes survive while a sign-in key remains');
 
   const keys = await call('/login-keys');
-  for (const k of keys.data) await call(`/login-keys/${k.id}`, { method: 'DELETE' });
+  for (const k of keys.data) await call(`/login-keys/${k.id}`, { method: 'DELETE', body: { password: PASSWORD } });
   s = await call('/account/mfa');
   assert.equal(s.data.loginKeys, 0);
   assert.equal(s.data.recovery.total, 0, 'no second factor left, so no recovery codes');
 
-  const refused = await call('/account/recovery-codes', { method: 'POST', body: {} });
-  assert.equal(refused.status, 400, 'codes cannot exist without a second factor');
+  const refused = await call('/account/recovery-codes', { method: 'POST', body: { password: PASSWORD } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.data.error, /second factor/, 'codes cannot exist without a second factor');
 
   const plain = await passwordStep();
   assert.equal(plain.status, 200);

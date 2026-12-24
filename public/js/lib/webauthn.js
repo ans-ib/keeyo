@@ -34,10 +34,27 @@ function cborDecode(bytes) {
 
 export const ZERO_AAGUID = '00000000-0000-0000-0000-000000000000';
 
-export async function detectKey(signal) {
-  if (!window.isSecureContext || !window.PublicKeyCredential) {
-    throw new Error('Key detection needs HTTPS or localhost — this page was opened another way.');
-  }
+export const canUseSecurityKeys = () => window.isSecureContext && !!window.PublicKeyCredential;
+
+export function requireSecurityKeys() {
+  if (canUseSecurityKeys()) return;
+  throw new Error(window.isSecureContext
+    ? 'This browser cannot use security keys'
+    : 'Browsers only allow security keys over HTTPS or on localhost — open Keeyo that way first');
+}
+
+export function explainKeyError(err, cancelled = 'Cancelled or timed out — try again') {
+  if (err.name === 'NotAllowedError' || err.name === 'AbortError') return cancelled;
+  if (err.name === 'SecurityError') return 'Browsers only allow security keys on a hostname — open Keeyo at its domain or localhost, not an IP address';
+  return err.message;
+}
+
+export function descriptorsFor(credentialIds) {
+  return credentialIds.map((id) => ({ type: 'public-key', id: b64urlToBuf(id) }));
+}
+
+export async function detectKey(signal, { otherThan = [] } = {}) {
+  requireSecurityKeys();
   const publicKey = {
     challenge: crypto.getRandomValues(new Uint8Array(32)),
     rp: { name: 'Keeyo' },
@@ -47,6 +64,7 @@ export async function detectKey(signal) {
       displayName: 'Keeyo key detection',
     },
     pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+    excludeCredentials: descriptorsFor(otherThan),
     authenticatorSelection: {
       authenticatorAttachment: 'cross-platform',
       residentKey: 'discouraged',
@@ -85,12 +103,16 @@ export async function detectKey(signal) {
   return { aaguid, transports, credential };
 }
 
+export const pairedCredentials = (exceptKeyId = 0) =>
+  state.keys.filter((k) => k.credentialId && k.id !== exceptKeyId).map((k) => k.credentialId);
+
 export async function identifyAssertion(signal) {
+  requireSecurityKeys();
   const paired = state.keys.filter((k) => k.credentialId);
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
-      allowCredentials: paired.map((k) => ({ type: 'public-key', id: b64urlToBuf(k.credentialId) })),
+      allowCredentials: descriptorsFor(pairedCredentials()),
       userVerification: 'discouraged',
       timeout: 60000,
     },

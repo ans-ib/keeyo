@@ -15,13 +15,19 @@ function totpSecretFor(userId) {
   return row && row.secret ? row : null;
 }
 
+function refuseSecondTotp(userId) {
+  if (totpSecretFor(userId)) throw new ApiError(400, 'An authenticator app is already set up — turn it off first');
+}
+
 function beginTotpSetup(user) {
+  refuseSecondTotp(user.id);
   const secret = totp.generateSecret();
   pendingTotp.set(user.id, secret);
   return { secret, otpauth: totp.otpauthURL(user.username, secret) };
 }
 
 function confirmTotpSetup(userId, code) {
+  refuseSecondTotp(userId);
   const secret = pendingTotp.peek(userId);
   if (!secret) throw new ApiError(400, 'Setup expired — start again');
   const counter = totp.verifyCode(secret, code, 0);

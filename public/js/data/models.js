@@ -1,19 +1,22 @@
+const YUBIKEY_5_7 = { passkeySlots: 100, totpSlots: 64, note: '100 passkeys / 64 TOTP on firmware 5.7+' };
+const SECURITY_KEY_5_7 = { passkeySlots: 100, totpSlots: 0, note: '100 passkeys on firmware 5.7+' };
+
 export const CATALOG = {
   vendors: [
     {
       id: 'Yubico',
       name: 'Yubico',
       models: [
-        { name: 'YubiKey 5 NFC', formFactor: 'usb-a', nfc: true, passkeySlots: 25, totpSlots: 32, note: '100 passkeys / 64 TOTP on firmware 5.7+' },
-        { name: 'YubiKey 5C NFC', formFactor: 'usb-c', nfc: true, passkeySlots: 25, totpSlots: 32, note: '100 passkeys / 64 TOTP on firmware 5.7+' },
-        { name: 'YubiKey 5C', formFactor: 'usb-c', nfc: false, passkeySlots: 25, totpSlots: 32, note: '100 passkeys / 64 TOTP on firmware 5.7+' },
-        { name: 'YubiKey 5 Nano', formFactor: 'nano-a', nfc: false, passkeySlots: 25, totpSlots: 32, note: '100 passkeys / 64 TOTP on firmware 5.7+' },
-        { name: 'YubiKey 5C Nano', formFactor: 'nano-c', nfc: false, passkeySlots: 25, totpSlots: 32, note: '100 passkeys / 64 TOTP on firmware 5.7+' },
-        { name: 'YubiKey 5Ci', formFactor: 'dual', nfc: false, passkeySlots: 25, totpSlots: 32, note: 'USB-C + Lightning. 100 passkeys / 64 TOTP on firmware 5.7+' },
+        { name: 'YubiKey 5 NFC', formFactor: 'usb-a', nfc: true, passkeySlots: 25, totpSlots: 32, note: '', newer: YUBIKEY_5_7 },
+        { name: 'YubiKey 5C NFC', formFactor: 'usb-c', nfc: true, passkeySlots: 25, totpSlots: 32, note: '', newer: YUBIKEY_5_7 },
+        { name: 'YubiKey 5C', formFactor: 'usb-c', nfc: false, passkeySlots: 25, totpSlots: 32, note: '', newer: YUBIKEY_5_7 },
+        { name: 'YubiKey 5 Nano', formFactor: 'nano-a', nfc: false, passkeySlots: 25, totpSlots: 32, note: '', newer: YUBIKEY_5_7 },
+        { name: 'YubiKey 5C Nano', formFactor: 'nano-c', nfc: false, passkeySlots: 25, totpSlots: 32, note: '', newer: YUBIKEY_5_7 },
+        { name: 'YubiKey 5Ci', formFactor: 'dual', nfc: false, passkeySlots: 25, totpSlots: 32, note: 'USB-C + Lightning', newer: YUBIKEY_5_7 },
         { name: 'YubiKey Bio (FIDO Edition)', formFactor: 'usb-a', nfc: false, passkeySlots: 25, totpSlots: 0, note: 'Fingerprint. FIDO only — no TOTP storage' },
         { name: 'YubiKey C Bio (FIDO Edition)', formFactor: 'usb-c', nfc: false, passkeySlots: 25, totpSlots: 0, note: 'Fingerprint. FIDO only — no TOTP storage' },
-        { name: 'Security Key NFC', formFactor: 'usb-a', nfc: true, passkeySlots: 25, totpSlots: 0, note: 'FIDO only — no TOTP storage. 100 passkeys on firmware 5.7+' },
-        { name: 'Security Key C NFC', formFactor: 'usb-c', nfc: true, passkeySlots: 25, totpSlots: 0, note: 'FIDO only — no TOTP storage. 100 passkeys on firmware 5.7+' },
+        { name: 'Security Key NFC', formFactor: 'usb-a', nfc: true, passkeySlots: 25, totpSlots: 0, note: 'FIDO only — no TOTP storage', newer: SECURITY_KEY_5_7 },
+        { name: 'Security Key C NFC', formFactor: 'usb-c', nfc: true, passkeySlots: 25, totpSlots: 0, note: 'FIDO only — no TOTP storage', newer: SECURITY_KEY_5_7 },
         { name: 'YubiKey 4 / NEO (legacy)', formFactor: 'usb-a', nfc: false, passkeySlots: null, totpSlots: 28, note: 'No FIDO2 resident keys on YubiKey 4' },
       ],
     },

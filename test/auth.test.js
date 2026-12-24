@@ -32,6 +32,18 @@ test('setup cannot run twice', async () => {
   assert.equal(r.status, 403);
 });
 
+test('a cookie that is not valid percent-encoding is ignored', async () => {
+  const res = await fetch(server.base + '/api/status', { headers: { cookie: `theme=100%; ${server.cookie}` } });
+  assert.equal(res.status, 200);
+  assert.equal((await res.json()).authenticated, true, 'other cookies still count');
+});
+
+test('a request over the size limit gets a clear answer', async () => {
+  const r = await call('/import', { body: { data: 'x'.repeat(17 * 1024 * 1024) } });
+  assert.equal(r.status, 413);
+  assert.match(r.data.error, /16 MB/);
+});
+
 test('unauthenticated access is refused', async () => {
   const r = await call('/data', { noCookie: true });
   assert.equal(r.status, 401);
@@ -92,21 +104,60 @@ test('non-admins are kept out of admin endpoints', async () => {
   server.cookie = adminCookie;
 });
 
+test('administrators change the role of others, never their own', async () => {
+  await call('/users', { body: { username: 'helper', password: 'helperpass1' } });
+  const helper = (await call('/users')).data.find((u) => u.username === 'helper');
+  const me = (await call('/me')).data;
+  const setRole = (id, isAdmin) => call(`/users/${id}`, { method: 'PUT', body: { isAdmin } });
+
+  assert.equal((await setRole(me.id, false)).status, 400, 'nobody can lock themselves out');
+  assert.equal((await setRole(helper.id, 'yes')).status, 400);
+  assert.equal((await setRole(999999, true)).status, 404);
+
+  const adminCookie = server.cookie;
+  server.cookie = '';
+  await call('/login', { body: { username: 'helper', password: 'helperpass1' } });
+  const helperCookie = server.cookie;
+  const asHelper = async (fn) => {
+    server.cookie = helperCookie;
+    const result = await fn();
+    server.cookie = adminCookie;
+    return result;
+  };
+  assert.equal((await asHelper(() => setRole(me.id, false))).status, 403, 'members cannot change roles');
+
+  assert.equal((await setRole(helper.id, true)).status, 200);
+  assert.equal((await asHelper(() => call('/users'))).status, 200, 'the new administrator has access at once');
+  assert.equal((await setRole(helper.id, false)).status, 200);
+  assert.equal((await asHelper(() => call('/users'))).status, 403);
+  assert.equal((await call(`/users/${helper.id}`, { method: 'DELETE' })).status, 200);
+});
+
 test('profile edits rename the account and validate the email', async () => {
   const bad = await call('/me/profile', { method: 'PUT', body: { username: 'x' } });
   assert.equal(bad.status, 400);
   const badEmail = await call('/me/profile', { method: 'PUT', body: { email: 'not-an-email' } });
   assert.equal(badEmail.status, 400);
-  const r = await call('/me/profile', { method: 'PUT', body: { username: 'Admin2', email: 'admin@example.com' } });
+  const unconfirmed = await call('/me/profile', { method: 'PUT', body: { username: 'Admin2', email: 'admin@example.com' } });
+  assert.equal(unconfirmed.status, 400, 'a new email address needs the password');
+  assert.equal((await call('/me')).data.username, 'admin', 'a refused edit changes nothing');
+
+  const r = await call('/me/profile', {
+    method: 'PUT',
+    body: { username: 'Admin2', email: 'admin@example.com', password: 'testpass456' },
+  });
   assert.equal(r.status, 200);
   assert.equal(r.data.username, 'admin2');
   const me = await call('/me');
   assert.equal(me.data.username, 'admin2');
   assert.equal(me.data.email, 'admin@example.com');
   assert.equal(me.data.sso, false);
-  const back = await call('/me/profile', { method: 'PUT', body: { username: 'admin', email: '' } });
-  assert.equal(back.status, 200);
+  const back = await call('/me/profile', { method: 'PUT', body: { username: 'admin', email: 'Admin@Example.com' } });
+  assert.equal(back.status, 200, 'no password is needed while the email stays the same');
+  const cleared = await call('/me/profile', { method: 'PUT', body: { email: '', password: 'testpass456' } });
+  assert.equal(cleared.status, 200);
   assert.equal((await call('/me')).data.email, '');
+  assert.equal((await call('/me')).data.username, 'admin');
 });
 
 test('the only administrator cannot delete their account while members remain', async () => {

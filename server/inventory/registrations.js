@@ -34,11 +34,11 @@ function list(userId) {
   return db.prepare(`SELECT ${COLUMNS} FROM registrations WHERE user_id = ? ORDER BY created_at, id`).all(userId);
 }
 
-function insert(userId, keyId, serviceId, r) {
+function insert(userId, keyId, serviceId, r, createdAt = '') {
   const info = db.prepare(`
-    INSERT INTO registrations (user_id, key_id, service_id, kind, account, totp_app, notes, revoked)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, keyId, serviceId, r.kind, r.account, r.totpApp, r.notes, r.revoked);
+    INSERT INTO registrations (user_id, key_id, service_id, kind, account, totp_app, notes, revoked, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
+  `).run(userId, keyId, serviceId, r.kind, r.account, r.totpApp, r.notes, r.revoked, createdAt);
   return Number(info.lastInsertRowid);
 }
 

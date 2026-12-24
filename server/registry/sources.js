@@ -9,6 +9,11 @@ function cleanIcon(icon) {
   return typeof icon === 'string' && ICON_RE.test(icon) ? icon : '';
 }
 
+function passkeySlots(statement) {
+  const slots = Number((statement.authenticatorGetInfo || {}).remainingDiscoverableCredentials);
+  return Number.isInteger(slots) && slots > 0 ? slots : 0;
+}
+
 async function fetchCommunity() {
   const res = await fetch(config.registry.communityUrl, { redirect: 'follow' });
   if (!res.ok) throw new Error(`community registry returned HTTP ${res.status}`);
@@ -35,7 +40,11 @@ async function fetchMds() {
     if (!entry.aaguid || !statement || !statement.description) continue;
     const aaguid = String(entry.aaguid).toLowerCase();
     if (!AAGUID_RE.test(aaguid)) continue;
-    out[aaguid] = { name: String(statement.description).trim(), icon: cleanIcon(statement.icon) };
+    out[aaguid] = {
+      name: String(statement.description).trim(),
+      icon: cleanIcon(statement.icon),
+      passkeySlots: passkeySlots(statement),
+    };
   }
   return out;
 }

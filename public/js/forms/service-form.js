@@ -101,6 +101,7 @@ export function serviceModal(existing = null, onSaved = null) {
         $$('.icon-result', results).forEach((b) =>
           b.addEventListener('click', () => {
             setIcon(b.dataset.icon);
+            form.touched = true;
             panel.hidden = true;
           }));
       }
@@ -161,6 +162,7 @@ export function serviceModal(existing = null, onSaved = null) {
         if (!file) return;
         try {
           setIcon(await readUpload(file));
+          form.touched = true;
           panel.hidden = true;
         } catch (err) {
           toast(err.message, 'error');

@@ -14,6 +14,17 @@ export function catalogModel(key) {
   return { name: custom.value, formFactor: custom.extra.formFactor || 'other', nfc: !!custom.extra.nfc, passkeySlots: null, totpSlots: null, note: '' };
 }
 
+export function capacityOf(key) {
+  const model = catalogModel(key) || {};
+  const isNewer = model.newer && key.passkeySlots >= model.newer.passkeySlots;
+  const variesByFirmware = model.newer && !key.passkeySlots;
+  return {
+    passkeySlots: Math.max(key.passkeySlots || 0, model.passkeySlots || 0),
+    totpSlots: isNewer ? model.newer.totpSlots : model.totpSlots,
+    note: [model.note, variesByFirmware ? model.newer.note : ''].filter(Boolean).join('. '),
+  };
+}
+
 export const customCatalog = (type) => state.catalog.filter((c) => c.type === type);
 
 export function allVendors() {
@@ -101,17 +112,18 @@ function registryModels(label) {
 }
 
 export async function lookupAaguid(aaguid) {
-  const c = customCatalog('model').find((m) => (m.extra.aaguid || '') === aaguid);
-  if (c) return { vendor: c.extra.vendor || '', label: c.value, models: [c.value], source: 'catalog' };
-  try {
-    const r = await api(`/aaguid/${aaguid}`);
-    if (r.found) {
-      return { vendor: registryVendor(r.name), label: r.name, models: registryModels(r.name), icon: r.icon, source: 'registry' };
-    }
-  } catch {}
+  let listed = { found: false };
+  try { listed = await api(`/aaguid/${aaguid}`); } catch {}
+  const passkeySlots = listed.passkeySlots || 0;
+  const learned = customCatalog('model').find((m) => (m.extra.aaguid || '') === aaguid);
+  if (learned) {
+    return { vendor: learned.extra.vendor || '', label: learned.value, models: [learned.value], passkeySlots, source: 'catalog' };
+  }
+  if (listed.found) {
+    return { vendor: registryVendor(listed.name), label: listed.name, models: registryModels(listed.name), icon: listed.icon, passkeySlots, source: 'registry' };
+  }
   const seed = AAGUIDS[aaguid];
-  if (seed) return { ...seed, source: 'seed' };
-  return null;
+  return seed ? { ...seed, passkeySlots, source: 'seed' } : null;
 }
 
 export async function updateCatalogItem(id, value, extra = {}) {

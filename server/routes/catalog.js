@@ -32,7 +32,13 @@ router.get('/aaguid/:aaguid', (req, res) => {
   const aaguid = String(req.params.aaguid || '').toLowerCase();
   if (!AAGUID_RE.test(aaguid)) throw new ApiError(400, 'Invalid AAGUID');
   const hit = registry.lookup(aaguid);
-  res.json({ aaguid, found: !!hit, name: hit ? hit.name : '', icon: hit ? hit.icon : '' });
+  res.json({
+    aaguid,
+    found: !!hit,
+    name: hit ? hit.name : '',
+    icon: hit ? hit.icon : '',
+    passkeySlots: (hit && hit.passkeySlots) || 0,
+  });
 });
 
 module.exports = router;

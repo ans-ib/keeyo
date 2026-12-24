@@ -1,14 +1,36 @@
-import { allFormFactors, allSwatches, allVendors, ensureCatalogItem, lookupAaguid, modelsForVendor } from '../catalog.js';
+import { allFormFactors, allSwatches, allVendors, catalogModel, ensureCatalogItem, lookupAaguid, modelsForVendor } from '../catalog.js';
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
 import { $, $$, esc } from '../lib/dom.js';
 import { derivePrfForKey, encryptNote } from '../lib/secret-notes.js';
-import { ZERO_AAGUID, detectKey } from '../lib/webauthn.js';
+import { ZERO_AAGUID, detectKey, explainKeyError, identifyAssertion, pairedCredentials } from '../lib/webauthn.js';
 import { refresh } from '../router.js';
-import { STATUS_LABEL } from '../state.js';
-import { keyArt, tagNo } from '../ui/key-art.js';
+import { STATUS_LABEL, state } from '../state.js';
+import { keyArt, keyHref } from '../ui/key-art.js';
 import { fieldError, openModal } from '../ui/modal.js';
 import { toast } from '../ui/toast.js';
+
+function scanOffer(existing) {
+  if (!existing) return null;
+  if (!existing.credentialId) {
+    return { label: 'Secret note <span class="muted">(requires pairing)</span>', button: 'Pair with this physical key', pairs: true };
+  }
+  if (!existing.prfEnabled && !existing.hasSecret) {
+    return { label: 'Encryption upgrade', button: 'Re-pair to enable encrypted notes', pairs: true };
+  }
+  const model = catalogModel(existing);
+  if (!existing.passkeySlots && model && model.newer) {
+    return { label: 'Passkey capacity', button: 'Read it from the key', pairs: false };
+  }
+  return null;
+}
+
+async function learnInCatalog(items) {
+  const results = await Promise.allSettled(items.map((item) => ensureCatalogItem(...item)));
+  if (results.some((r) => r.status === 'rejected')) {
+    toast('Key saved, but its vendor or model could not be added to your catalog', 'error');
+  }
+}
 
 export function keyModal(existing = null) {
   const swatches = allSwatches();
@@ -35,6 +57,7 @@ export function keyModal(existing = null) {
 
   let detectedAaguid = '';
   let detectedNfc = false;
+  let detectedSlots = 0;
   let credential = null;
   let image = k.image || '';
 
@@ -57,26 +80,14 @@ export function keyModal(existing = null) {
         ${existing && existing.hasSecret ? '<label class="check-line"><input type="checkbox" name="clearSecret"> Clear the stored note</label>' : ''}
         <div class="hint" id="secret-mode-hint">Never shown in the app — revealed only after tapping this exact physical key.</div>`;
 
-  let secretField;
-  if (existing && !existing.credentialId) {
-    secretField = `
+  const offer = scanOffer(existing);
+  const secretField = `
+      ${offer ? `
       <div class="field" id="pair-field">
-        <label>Secret note <span class="muted">(requires pairing)</span></label>
-        <button type="button" class="btn btn-sm" id="pair-btn">${I.scan} Pair with this physical key</button>
-        
-      </div>
-      <div class="field" id="secret-field" style="display:none">${secretInputHTML}</div>`;
-  } else {
-    const upgrade = existing && existing.credentialId && !existing.prfEnabled && !existing.hasSecret;
-    secretField = `
-      ${upgrade ? `
-      <div class="field" id="pair-field">
-        <label>Encryption upgrade</label>
-        <button type="button" class="btn btn-sm" id="pair-btn">${I.scan} Re-pair to enable encrypted notes</button>
-        
+        <label>${offer.label}</label>
+        <button type="button" class="btn btn-sm" id="pair-btn">${I.scan} ${offer.button}</button>
       </div>` : ''}
-      <div class="field" id="secret-field" style="${existing ? '' : 'display:none'}">${secretInputHTML}</div>`;
-  }
+      <div class="field" id="secret-field" style="${existing && existing.credentialId ? '' : 'display:none'}">${secretInputHTML}</div>`;
 
   openModal({
     title: existing ? 'Key record' : 'Register a key',
@@ -94,10 +105,10 @@ export function keyModal(existing = null) {
         <div class="field"><label>Model</label><select name="modelSelect"></select></div>
       </div>
       <div class="field" id="custom-vendor-field" style="display:none"><label>Custom vendor name</label>
-        <input type="text" name="vendorCustom" placeholder="e.g. HyperFIDO" maxlength="60">
+        <input type="text" name="vendorCustom" placeholder="e.g. HyperFIDO" maxlength="80">
         </div>
       <div class="field" id="custom-model-field" style="display:none"><label>Custom model name</label>
-        <input type="text" name="modelCustom" value="${isCustomModel ? esc(k.model) : ''}" placeholder="Model name" maxlength="60">
+        <input type="text" name="modelCustom" value="${isCustomModel ? esc(k.model) : ''}" placeholder="Model name" maxlength="120">
         </div>
       <div class="field-row">
         <div class="field"><label>Form factor</label><select name="ffSelect">${ffOptions}</select></div>
@@ -130,7 +141,7 @@ export function keyModal(existing = null) {
         <textarea name="notes" placeholder="PIN hint location, keychain it lives on…">${esc(k.notes)}</textarea></div>
       ${secretField}
       </div>`,
-    onOpen: (form) => {
+    onOpen: (form, close) => {
       let color = k.color;
       const vendorSel = form.vendorSelect;
       const modelSel = form.modelSelect;
@@ -180,6 +191,7 @@ export function keyModal(existing = null) {
       $$('.swatch', form).forEach((sw) =>
         sw.addEventListener('click', () => {
           color = sw.dataset.color;
+          form.touched = true;
           form.colorCustom.value = color;
           $$('.swatch', form).forEach((s) => s.classList.toggle('selected', s === sw));
         }));
@@ -219,21 +231,30 @@ export function keyModal(existing = null) {
           pairBtn.disabled = true;
           pairBtn.innerHTML = `${I.scan} Touch your key…`;
           try {
-            const det = await detectKey();
+            const det = await detectKey(undefined, { otherThan: pairedCredentials(existing.id) });
+            if (offer.pairs && !det.credential) throw new Error('The browser could not export a pairing credential');
+            const hit = await lookupAaguid(det.aaguid);
             if (!document.contains(form)) return;
-            if (!det.credential) throw new Error('The browser could not export a pairing credential');
+            detectedSlots = hit ? hit.passkeySlots : 0;
+            form.touched = true;
+            $('#pair-field', form).style.display = 'none';
+            if (!offer.pairs) {
+              toast(detectedSlots
+                ? `This key holds ${detectedSlots} passkeys — save to keep it`
+                : 'The registry does not list a capacity for this key');
+              return;
+            }
             credential = det.credential;
             detectedAaguid = det.aaguid;
             detectedNfc = det.transports.includes('nfc');
-            $('#pair-field', form).style.display = 'none';
             $('#secret-field', form).style.display = '';
             updateSecretHint();
             toast(credential.prfEnabled ? 'Paired with encryption support — save to keep it' : 'Paired — save to keep it');
           } catch (err) {
             if (!document.contains(form)) return;
-            toast(err.name === 'NotAllowedError' ? 'Cancelled or timed out' : err.message, 'error');
+            toast(err.name === 'InvalidStateError' ? 'That key is already paired with another record' : explainKeyError(err), 'error');
             pairBtn.disabled = false;
-            pairBtn.innerHTML = `${I.scan} Pair with this physical key`;
+            pairBtn.innerHTML = `${I.scan} ${offer.button}`;
           }
         });
       }
@@ -244,7 +265,7 @@ export function keyModal(existing = null) {
         $('#photo-clear', form).style.display = image ? '' : 'none';
       }
       $('#photo-btn', form).addEventListener('click', () => $('#photo-file', form).click());
-      $('#photo-clear', form).addEventListener('click', () => { image = ''; renderPhoto(); });
+      $('#photo-clear', form).addEventListener('click', () => { image = ''; form.touched = true; renderPhoto(); });
       $('#photo-file', form).addEventListener('change', async (e) => {
         const file = e.target.files[0];
         e.target.value = '';
@@ -296,6 +317,7 @@ export function keyModal(existing = null) {
             result.innerHTML = '<span class="chip warn">The browser hid the key\'s identity — try again and allow seeing the key\'s make &amp; model.</span>';
             return;
           }
+          form.touched = true;
           detectedAaguid = aaguid;
           detectedNfc = transports.includes('nfc');
           if (credential) {
@@ -304,6 +326,7 @@ export function keyModal(existing = null) {
           }
           const hit = await lookupAaguid(aaguid);
           if (!document.contains(form)) return;
+          detectedSlots = hit ? hit.passkeySlots : 0;
 
           if (!hit) {
             banner.innerHTML = `<div class="detected-banner warn">${I.warn}
@@ -341,6 +364,30 @@ export function keyModal(existing = null) {
           setTimeout(() => { if (document.contains(form)) showStep('form'); }, 500);
         }
 
+        function showKnownKey() {
+          const result = $('#detect-result', form);
+          const paired = state.keys.filter((key) => key.credentialId);
+          const label = paired.length === 1 ? 'Open its record' : 'Touch it again to open its record';
+          result.innerHTML = `<span class="chip ok">This key is already in your register</span>
+            <div style="margin-top:12px"><button type="button" class="btn btn-sm" id="open-known">${label}</button></div>`;
+          const btn = $('#open-known', result);
+          btn.addEventListener('click', async () => {
+            btn.disabled = true;
+            if (paired.length > 1) btn.textContent = 'Touch your key…';
+            try {
+              const key = paired.length === 1 ? paired[0] : await identifyAssertion(controller.signal);
+              if (!key) throw new Error('The key answered, but no record matches');
+              close();
+              location.hash = keyHref(key);
+            } catch (err) {
+              if (!document.contains(form)) return;
+              toast(explainKeyError(err), 'error');
+              btn.disabled = false;
+              btn.textContent = label;
+            }
+          });
+        }
+
         detectBtn.addEventListener('click', async () => {
           const result = $('#detect-result', form);
           if (controller) controller.abort();
@@ -349,19 +396,14 @@ export function keyModal(existing = null) {
           $('span', detectBtn).textContent = 'Touch your key…';
           result.innerHTML = '';
           try {
-            const det = await detectKey(controller.signal);
+            const det = await detectKey(controller.signal, { otherThan: pairedCredentials() });
             if (!document.contains(form)) return;
             credential = det.credential;
             await applyDetection(det.aaguid, det.transports);
           } catch (err) {
             if (!document.contains(form)) return;
-            let msg = err.message;
-            if (err.name === 'NotAllowedError' || err.name === 'AbortError') {
-              msg = 'Cancelled or timed out — click to try again.';
-            } else if (err.name === 'SecurityError') {
-              msg = `Browsers only allow scanning on a hostname — open Keeyo via http://localhost:${location.port || 80} (or HTTPS) instead of an IP address.`;
-            }
-            result.innerHTML = `<span class="chip danger">${esc(msg)}</span>`;
+            if (err.name === 'InvalidStateError') showKnownKey();
+            else result.innerHTML = `<span class="chip danger">${esc(explainKeyError(err))}</span>`;
           } finally {
             if (document.contains(form)) {
               detectBtn.classList.remove('scanning');
@@ -397,6 +439,7 @@ export function keyModal(existing = null) {
       };
       if (!body.name) throw fieldError('name', 'Give the key a name');
       if (credential) body.credential = credential;
+      if (detectedSlots) body.passkeySlots = detectedSlots;
       if (form.secretInput) {
         if (form.clearSecret && form.clearSecret.checked) {
           body.clearSecret = true;
@@ -410,9 +453,7 @@ export function keyModal(existing = null) {
             try {
               prfOut = await derivePrfForKey(credId, salt);
             } catch (err) {
-              throw new Error(err.name === 'NotAllowedError'
-                ? 'Locking the note needs a key tap — nothing was saved, try again'
-                : err.message);
+              throw new Error(explainKeyError(err, 'Locking the note needs a key tap — nothing was saved, try again'));
             }
             secretVal = await encryptNote(secretVal, prfOut, salt);
           }
@@ -425,12 +466,15 @@ export function keyModal(existing = null) {
       } else {
         const created = await api('/keys', { body });
         toast('Key added');
-        location.hash = `#/keys/${created.id}`;
+        state.keys = [...state.keys, created];
+        location.hash = keyHref(created);
       }
-      await ensureCatalogItem('vendor', vendor);
-      await ensureCatalogItem('form-factor', formFactor);
-      await ensureCatalogItem('model', model, { vendor, formFactor: formFactor || 'other', aaguid: detectedAaguid, nfc: detectedNfc });
-      await ensureCatalogItem('color', color);
+      await learnInCatalog([
+        ['vendor', vendor],
+        ['form-factor', formFactor],
+        ['model', model, { vendor, formFactor, aaguid: detectedAaguid, nfc: detectedNfc }],
+        ['color', color],
+      ]);
       refresh();
     },
   });

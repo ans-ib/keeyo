@@ -9,6 +9,7 @@ const challenges = require('../lib/challenges');
 const webauthn = require('../lib/webauthn');
 const users = require('../auth/users');
 const sessions = require('../auth/sessions');
+const origins = require('../auth/origins');
 const rateLimit = require('../auth/rate-limit');
 const mfa = require('../auth/mfa');
 const sso = require('../auth/sso');
@@ -24,6 +25,7 @@ function throttle(req) {
 function finishSignIn(req, res, ip, userId, extra = {}) {
   rateLimit.clear(ip);
   sessions.create(req, res, userId);
+  if (users.isAdmin(userId)) origins.learn(req);
   res.json({ ok: true, ...extra });
 }
 
@@ -36,6 +38,7 @@ router.post('/setup', (req, res) => {
   const { username, password } = users.parseCredentials(req.body || {});
   const id = users.create({ username, passwordHash: hashPassword(password), isAdmin: true });
   sessions.create(req, res, id);
+  origins.learn(req);
   res.json({ ok: true });
 });
 

@@ -7,6 +7,7 @@ const FLOW_TTL_MS = 10 * 60 * 1000;
 const DISCOVERY_TTL_MS = 60 * 60 * 1000;
 
 const flows = new ExpiringStore({ ttlMs: FLOW_TTL_MS, maxEntries: 500 });
+const basicClients = new Set();
 let discoveryCache = null;
 
 function b64url(buf) {
@@ -66,24 +67,51 @@ function authorizationUrl(disco, cfg, flow) {
   return url.toString();
 }
 
-async function exchangeCode(disco, cfg, flow, code) {
+function formEncode(value) {
+  return new URLSearchParams({ v: value }).toString().slice(2);
+}
+
+async function requestTokens(disco, cfg, flow, code, authMethod) {
+  const headers = { 'Content-Type': 'application/x-www-form-urlencoded' };
   const body = new URLSearchParams({
     grant_type: 'authorization_code',
     code,
     redirect_uri: flow.redirectUri,
-    client_id: cfg.clientId,
     code_verifier: flow.verifier,
   });
-  if (cfg.clientSecret) body.set('client_secret', cfg.clientSecret);
-  const res = await fetch(disco.token_endpoint, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: body.toString(),
-  });
-  if (!res.ok) throw new Error(`Token exchange failed (HTTP ${res.status})`);
-  const tokens = await res.json();
-  if (!tokens.id_token) throw new Error('The identity provider returned no ID token');
-  return tokens.id_token;
+  if (authMethod === 'basic') {
+    const pair = `${formEncode(cfg.clientId)}:${formEncode(cfg.clientSecret)}`;
+    headers.Authorization = `Basic ${Buffer.from(pair).toString('base64')}`;
+  } else {
+    body.set('client_id', cfg.clientId);
+    if (authMethod === 'post') body.set('client_secret', cfg.clientSecret);
+  }
+  const res = await fetch(disco.token_endpoint, { method: 'POST', headers, body: body.toString() });
+  const data = await res.json().catch(() => null);
+  return { ok: res.ok, status: res.status, data: data || {} };
+}
+
+async function exchangeCode(disco, cfg, flow, code) {
+  const client = `${disco.token_endpoint} ${cfg.clientId}`;
+  let methods = ['none'];
+  if (cfg.clientSecret) methods = basicClients.has(client) ? ['basic', 'post'] : ['post', 'basic'];
+
+  let result;
+  for (const method of methods) {
+    result = await requestTokens(disco, cfg, flow, code, method);
+    if (result.ok) {
+      if (method === 'basic') basicClients.add(client);
+      else basicClients.delete(client);
+      break;
+    }
+    if (result.status !== 401 && result.data.error !== 'invalid_client') break;
+  }
+  if (!result.ok) {
+    const reason = typeof result.data.error === 'string' ? `, ${result.data.error}` : '';
+    throw new Error(`Token exchange failed (HTTP ${result.status}${reason})`);
+  }
+  if (!result.data.id_token) throw new Error('The identity provider returned no ID token');
+  return result.data.id_token;
 }
 
 function validateIdToken(idToken, disco, cfg, expectedNonce) {
@@ -103,16 +131,19 @@ function validateIdToken(idToken, disco, cfg, expectedNonce) {
   return claims;
 }
 
-function usernameFrom(claims, cfg) {
-  const primary = cfg && cfg.usernameClaim ? claims[cfg.usernameClaim] : claims.preferred_username;
-  const raw = primary
-    || claims.preferred_username
-    || (claims.email ? String(claims.email).split('@')[0] : '')
-    || claims.sub
-    || '';
-  let name = String(raw).toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 40);
-  if (name.length < 3) name = `sso-${name}`.slice(0, 40);
-  return name;
+function toUsername(raw) {
+  const name = String(raw).toLowerCase().replace(/[^a-z0-9._-]/g, '-').slice(0, 40);
+  return name.length < 3 ? `sso-${name}`.slice(0, 40) : name;
 }
 
-module.exports = { discover, beginFlow, takeFlow, authorizationUrl, exchangeCode, validateIdToken, usernameFrom };
+function identityFrom(claims, cfg) {
+  const claimed = claims[cfg.usernameClaim] || claims.preferred_username;
+  const guessed = (claims.email ? String(claims.email).split('@')[0] : '') || claims.sub || '';
+  return {
+    username: toUsername(claimed || guessed),
+    usernameClaimed: !!claimed,
+    subject: claims.sub ? `${claims.iss} ${claims.sub}` : '',
+  };
+}
+
+module.exports = { discover, beginFlow, takeFlow, authorizationUrl, exchangeCode, validateIdToken, identityFrom };

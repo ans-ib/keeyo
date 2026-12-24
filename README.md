@@ -31,7 +31,7 @@ Full documentation is available at **[ans-ib.github.io/keeyo](https://ans-ib.git
 
 - [Overview](https://ans-ib.github.io/keeyo/) — what it does and why
 - [Installation](https://ans-ib.github.io/keeyo/install.html) — Docker, Compose, bare Node, reverse proxy, every env var
-- [User guide](https://ans-ib.github.io/keeyo/guide.html) — scanning, coverage, lost keys, secret notes, printing
+- [User guide](https://ans-ib.github.io/keeyo/guide.html) — scanning, services, lost keys, secret notes, printing
 - [Security model](https://ans-ib.github.io/keeyo/security.html) — what's protected, how, and the honest limits
 
 <div align="center">
@@ -71,7 +71,6 @@ volumes:
 - **Scan to detect** — plug a key in, tap it, and Keeyo reads its fingerprint via WebAuthn and fills in vendor/model from the live FIDO registry (auto-updating, so new keys are recognized without app updates).
 - **"Which key is this?"** — found a random key in a drawer? Identify it with one tap. Several keys plugged in at once is fine: the one you touch answers.
 - **Track what goes where** — every passkey, 2FA registration and TOTP per key, plus the reverse lookup per service.
-- **Backup warnings** — services relying on a single key get flagged, and the warning is a button that registers a backup in two clicks.
 - **Lost-key checklist** — mark a key lost and get a revocation checklist of every service that still trusts it.
 - **Tap-to-reveal secret notes** — store a key's PIN so it's revealed only by physically tapping that exact key (verified server-side). On PRF-capable keys the note is **end-to-end encrypted** with a key derived from the hardware itself — the server stores ciphertext only.
 - **Sign-in 2FA** — protect Keeyo itself with a hardware key, an authenticator app (TOTP), or both — plus single-use recovery codes so a lost second factor never locks you out.
@@ -79,8 +78,8 @@ volumes:
 - **Email & password reset** — a built-in, dependency-free SMTP client (no relay container) sends single-use reset links; configure it from the admin panel or env vars.
 - **Access tokens** — scoped personal tokens (read-only or read & write) for scripts and integrations, shown once and stored hashed.
 - **Health check-ins & logbook** — "tested" stamps with 6-month staleness nudges, and an append-only per-key history.
-- **Print it** — physical asset tags (barcode + QR) and a full printable register sheet; CSV export too.
-- **The basics** — search, filters, keyboard shortcuts, undo on deletes, multi-user, light & dark themes, JSON backups, installable PWA with offline reading.
+- **Print it** — physical asset tags with a QR code and a full printable register sheet; CSV export too.
+- **The basics** — search, filters, keyboard shortcuts, undo on deletes, multi-user, light & dark themes, JSON backups, nightly snapshots, installable PWA with offline reading.
 
 ## Security
 

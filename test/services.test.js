@@ -110,6 +110,16 @@ test('deleting a service removes its registrations', async () => {
   assert.ok(!after.data.registrations.some((r) => r.serviceId === gmail.id));
 });
 
+test('long registry model names fit the catalog', async () => {
+  const value = 'YubiKey 5 Series with Lightning Preview, Enterprise Attestation and NFC (FIPS)';
+  assert.ok(value.length > 60);
+  const r = await call('/catalog', { body: { type: 'model', value, extra: { vendor: 'Yubico', formFactor: 'usb-c' } } });
+  assert.equal(r.status, 200);
+  assert.equal(r.data.value, value);
+  const vendor = await call('/catalog', { body: { type: 'vendor', value: 'v'.repeat(81) } });
+  assert.equal(vendor.status, 400, 'a vendor may not be longer than a key can store');
+});
+
 test('custom catalog entries dedupe, rename with cascade, and can be removed', async () => {
   const a = await call('/catalog', { body: { type: 'vendor', value: 'HyperFIDO' } });
   assert.equal(a.status, 200);

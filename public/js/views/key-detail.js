@@ -1,10 +1,11 @@
-import { allFormFactors, catalogModel } from '../catalog.js';
+import { allFormFactors, capacityOf } from '../catalog.js';
 import { keyModal } from '../forms/key-form.js';
 import { registrationModal } from '../forms/registration-form.js';
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
-import { $, $$, esc, formatDate, formatSize } from '../lib/dom.js';
+import { $, $$, esc, formatDate, formatSize, siteHref } from '../lib/dom.js';
 import { revealSecret } from '../lib/secret-notes.js';
+import { explainKeyError } from '../lib/webauthn.js';
 import { printTag } from '../print-export.js';
 import { refresh } from '../router.js';
 import { KIND_CHIP, KIND_LABEL, STATUS_LABEL, attachmentsForKey, keyById, regsForKey, serviceById, state } from '../state.js';
@@ -23,11 +24,11 @@ function regRow(reg, { showKey = false } = {}) {
   if (reg.kind === 'totp' && reg.totpApp) subParts.push(`in ${reg.totpApp}`);
   if (reg.notes) subParts.push(reg.notes);
   return `
-    <div class="row clickable" data-reg-id="${reg.id}" data-svc-id="${svc.id || ''}" title="View service">
+    <div class="row clickable" data-svc-id="${svc.id || ''}">
       ${serviceIconHTML(svc)}
       <div class="row-main">
         <div class="row-title">
-          ${esc(svc.name)}
+          <button type="button" class="row-link" title="View service">${esc(svc.name)}</button>
           <span class="chip ${KIND_CHIP[reg.kind]}">${KIND_LABEL[reg.kind]}</span>
           ${reg.revoked ? '<span class="chip danger">Revoked</span>' : ''}
           ${showKey && key ? `<span class="chip"><span class="key-dot" style="background:${esc(key.color)};width:12px;height:12px;border-width:0;box-shadow:none"></span>${esc(key.name)}</span>` : ''}
@@ -73,16 +74,20 @@ function checklistHTML(regs) {
       <div class="row-list">
         ${regs.map((r) => {
           const svc = serviceById(r.serviceId) || { name: '(deleted service)' };
+          const site = r.revoked ? '' : siteHref(svc.url);
           return `
-          <label class="row check-row ${r.revoked ? 'is-revoked' : ''}">
-            <input type="checkbox" data-revoke="${r.id}" ${r.revoked ? 'checked' : ''}>
-            ${serviceIconHTML(svc, 'sm')}
-            <div class="row-main">
-              <div class="row-title">${esc(svc.name)} <span class="chip ${KIND_CHIP[r.kind]}">${KIND_LABEL[r.kind]}</span></div>
-              ${r.account ? `<div class="row-sub">${esc(r.account)}</div>` : ''}
-            </div>
+          <div class="row check-row ${r.revoked ? 'is-revoked' : ''}">
+            <label>
+              <input type="checkbox" data-revoke="${r.id}" ${r.revoked ? 'checked' : ''}>
+              ${serviceIconHTML(svc, 'sm')}
+              <span class="row-main">
+                <span class="row-title">${esc(svc.name)} <span class="chip ${KIND_CHIP[r.kind]}">${KIND_LABEL[r.kind]}</span></span>
+                ${r.account ? `<span class="row-sub">${esc(r.account)}</span>` : ''}
+              </span>
+            </label>
+            ${site ? `<a class="btn btn-sm btn-ghost" href="${esc(site)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(svc.name)}">Open site</a>` : ''}
             <span class="chip ${r.revoked ? 'ok' : 'danger'}">${r.revoked ? 'revoked' : 'still active'}</span>
-          </label>`;
+          </div>`;
         }).join('')}
       </div>
     </section>`;
@@ -93,9 +98,9 @@ export function viewKeyDetail(key) {
   const signIns = regs.filter((r) => r.kind !== 'totp');
   const totps = regs.filter((r) => r.kind === 'totp');
   const files = attachmentsForKey(key.id);
-  const model = catalogModel(key);
+  const capacity = capacityOf(key);
   const formFactor = allFormFactors().find((f) => f.id === key.formFactor);
-  const totpSupported = !(model && model.totpSlots === 0);
+  const totpSupported = capacity.totpSlots !== 0;
   const unknown = '<span class="muted">Unknown</span>';
   const none = '<span class="muted">—</span>';
 
@@ -107,10 +112,10 @@ export function viewKeyDetail(key) {
     ['Purchased', key.purchasedAt ? esc(formatDate(key.purchasedAt)) : none],
     ['Last tested', key.verifiedAt ? esc(formatDate(key.verifiedAt)) : '<span class="muted">Never</span>'],
   ];
-  if (model && model.passkeySlots) {
-    facts.push(['Passkeys', capacityHTML(signIns.filter((r) => r.kind === 'passkey').length, model.passkeySlots, 'var(--accent)')]);
+  if (capacity.passkeySlots) {
+    facts.push(['Passkeys', capacityHTML(signIns.filter((r) => r.kind === 'passkey').length, capacity.passkeySlots, 'var(--accent)')]);
   }
-  if (model && model.totpSlots) facts.push(['TOTP slots', capacityHTML(totps.length, model.totpSlots, 'var(--warn)')]);
+  if (capacity.totpSlots) facts.push(['TOTP slots', capacityHTML(totps.length, capacity.totpSlots, 'var(--warn)')]);
   else if (!totpSupported) facts.push(['TOTP', '<span class="muted">Not supported</span>']);
   facts.push(['Pairing', key.credentialId
     ? `<span class="chip ok">Paired</span>${key.prfEnabled ? '<span class="chip" title="Supports end-to-end encrypted notes">PRF</span>' : ''}`
@@ -130,7 +135,7 @@ export function viewKeyDetail(key) {
           <div class="hero-info">
             <h1>${esc(key.name)} <span class="status-badge status-${esc(key.status)}">${STATUS_LABEL[key.status]}</span></h1>
             <div class="meta">
-              <span class="tag-no">${tagNo(key.id)}</span>
+              <span class="tag-no">${tagNo(key)}</span>
               <span class="dot"></span>
               <span>${esc([key.vendor, key.model].filter(Boolean).join(' ') || 'Model unknown')}</span>
             </div>
@@ -172,7 +177,7 @@ export function viewKeyDetail(key) {
           <dl class="facts">${facts.map(([label, value]) => `<div class="fact"><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
           <div class="facts-secret"><code class="secret-value" id="secret-value" style="display:none"></code></div>
           ${key.notes ? `<p class="facts-notes">${esc(key.notes)}</p>` : ''}
-          ${model && model.note ? `<p class="facts-notes muted">${esc(model.note)}</p>` : ''}
+          ${capacity.note ? `<p class="facts-notes muted">${esc(capacity.note)}</p>` : ''}
         </section>
 
         <section class="section">
@@ -193,7 +198,7 @@ export function viewKeyDetail(key) {
 const EVENT_LABEL = {
   created: 'REG', status: 'STAT', 'registration-added': 'ADD', 'registration-removed': 'DEL',
   revoked: 'REVK', unrevoked: 'UNRV', 'secret-set': 'LOCK', 'secret-cleared': 'CLR',
-  paired: 'PAIR', 'attachment-added': 'FILE', 'attachment-removed': 'FILE', verified: 'TEST',
+  paired: 'PAIR', 'attachment-added': 'FILE', 'attachment-removed': 'FILE', verified: 'TEST', restored: 'REST',
 };
 
 export function bindKeyDetail(key) {
@@ -248,7 +253,7 @@ export function bindKeyDetail(key) {
           revealBtn.textContent = 'Tap key to reveal';
         }, 30000);
       } catch (err) {
-        toast(err.name === 'NotAllowedError' ? 'Cancelled or timed out' : err.message, 'error');
+        toast(explainKeyError(err), 'error');
         revealBtn.textContent = 'Tap key to reveal';
       } finally {
         revealBtn.disabled = false;

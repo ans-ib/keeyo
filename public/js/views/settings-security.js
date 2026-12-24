@@ -1,8 +1,11 @@
+import { confirmWithPassword } from '../forms/confirm-password.js';
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
 import { $, $$, b64urlToBuf, bufToB64, bufToB64url, esc, formatDate } from '../lib/dom.js';
+import { explainKeyError, requireSecurityKeys } from '../lib/webauthn.js';
 import { state } from '../state.js';
 import { bindCopyFields, copyField } from '../ui/copy-field.js';
+import { linkLabels } from '../ui/forms.js';
 import { qrSVG } from '../ui/key-art.js';
 import { confirmDialog, fieldError, openModal } from '../ui/modal.js';
 import { toast } from '../ui/toast.js';
@@ -24,18 +27,17 @@ export async function loadLoginKeys() {
       </div>`).join('')}`
     : '<div class="section-empty">No sign-in keys enrolled.</div>';
   $$('[data-del-lk]').forEach((b) =>
-    b.addEventListener('click', async () => {
-      const ok = await confirmDialog({
-        title: `Remove "${b.dataset.lkName}"?`,
-        message: 'It will no longer be usable to sign in. If it was the last one, sign-in falls back to password only.',
-        confirmLabel: 'Remove',
-      });
-      if (!ok) return;
-      await api(`/login-keys/${b.dataset.delLk}`, { method: 'DELETE' });
-      toast('Sign-in key removed');
-      loadLoginKeys();
-      loadMfaStatus();
-    }));
+    b.addEventListener('click', () => confirmWithPassword({
+      title: `Remove "${b.dataset.lkName}"?`,
+      message: 'It will no longer be usable to sign in. If it was the last one, sign-in falls back to password only.',
+      confirmLabel: 'Remove',
+      run: async (password) => {
+        await api(`/login-keys/${b.dataset.delLk}`, { method: 'DELETE', body: { password } });
+        toast('Sign-in key removed');
+        loadLoginKeys();
+        loadMfaStatus();
+      },
+    })));
 }
 
 export async function loadMfaStatus() {
@@ -64,30 +66,32 @@ export async function loadMfaStatus() {
   const setupBtn = $('#totp-setup');
   if (setupBtn) setupBtn.addEventListener('click', totpSetupModal);
   const offBtn = $('#totp-off');
-  if (offBtn) offBtn.addEventListener('click', async () => {
-    const ok = await confirmDialog({
-      title: 'Turn off the authenticator app?',
-      message: 'Codes from the app will stop working for sign-in. If it was your only second factor, your recovery codes are wiped too and sign-in falls back to password only.',
-      confirmLabel: 'Turn off',
-    });
-    if (!ok) return;
-    await api('/account/totp', { method: 'DELETE' });
-    toast('Authenticator app turned off');
-    loadMfaStatus();
-  });
+  if (offBtn) offBtn.addEventListener('click', () => confirmWithPassword({
+    title: 'Turn off the authenticator app?',
+    message: 'Codes from the app will stop working for sign-in. If it was your only second factor, your recovery codes are wiped too and sign-in falls back to password only.',
+    confirmLabel: 'Turn off',
+    run: async (password) => {
+      await api('/account/totp', { method: 'DELETE', body: { password } });
+      toast('Authenticator app turned off');
+      loadMfaStatus();
+    },
+  }));
   const genBtn = $('#gen-recovery');
-  if (genBtn) genBtn.addEventListener('click', async () => {
-    if (s.recovery.total) {
-      const ok = await confirmDialog({
-        title: 'Generate a new set?',
-        message: 'All of your current recovery codes stop working immediately and are replaced by ten new ones.',
-        confirmLabel: 'Regenerate',
-      });
-      if (!ok) return;
-    }
-    const { codes } = await api('/account/recovery-codes', { method: 'POST', body: {} });
-    showRecoveryCodes(codes);
-    loadMfaStatus();
+  if (genBtn) genBtn.addEventListener('click', () => {
+    const replacing = s.recovery.total > 0;
+    confirmWithPassword({
+      title: replacing ? 'Generate a new set?' : 'Generate recovery codes',
+      message: replacing
+        ? 'All of your current recovery codes stop working immediately and are replaced by ten new ones.'
+        : 'You get ten codes. Each one signs you in once when your second step is unavailable.',
+      confirmLabel: replacing ? 'Regenerate' : 'Generate codes',
+      danger: replacing,
+      run: async (password) => {
+        const { codes } = await api('/account/recovery-codes', { method: 'POST', body: { password } });
+        showRecoveryCodes(codes);
+        loadMfaStatus();
+      },
+    });
   });
 }
 
@@ -140,6 +144,7 @@ export async function loadSsoConfig() {
       </div>
     </form>`;
 
+  linkLabels(box);
   $('#sso-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -226,6 +231,7 @@ export async function loadSmtpConfig() {
       </div>
     </form>`;
 
+  linkLabels(box);
   $('#smtp-form').addEventListener('submit', async (e) => {
     e.preventDefault();
     const f = e.target;
@@ -307,6 +313,7 @@ function showRecoveryCodes(codes) {
   openModal({
     title: 'Your recovery codes',
     submitLabel: 'I saved them',
+    stayOpenHint: 'Save the codes first — they are not shown again',
     bodyHTML: `
       <p class="small" style="margin-top:0">Each code signs you in <b>once</b> if your second factor is lost or unavailable.
         This is the only time they are shown — keep them in your password manager or print them.</p>
@@ -336,6 +343,7 @@ export function loginKeyModal() {
     onSubmit: async (form) => {
       const name = form.lkName.value.trim();
       if (!name) throw fieldError('lkName', 'Give the key a name');
+      requireSecurityKeys();
       const { token, challenge } = await api('/login-keys/challenge', { method: 'POST', body: {} });
       let cred;
       try {
@@ -355,7 +363,7 @@ export function loginKeyModal() {
           },
         });
       } catch (err) {
-        throw new Error(err.name === 'NotAllowedError' ? 'Cancelled or timed out — try again.' : err.message);
+        throw new Error(explainKeyError(err));
       }
       const spki = typeof cred.response.getPublicKey === 'function' ? cred.response.getPublicKey() : null;
       if (!spki) throw new Error('This browser cannot export the credential — try a current Chrome/Brave/Firefox.');

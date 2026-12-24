@@ -26,7 +26,7 @@
 .btn-primary:hover { background: color-mix(in srgb, var(--accent) 86%, black); border-color: color-mix(in srgb, var(--accent) 86%, black); }
 
 .btn-danger { background: var(--danger-soft); border-color: transparent; color: var(--danger); box-shadow: none; }
-.btn-danger:hover { background: var(--danger); color: #fff; }
+.btn-danger:hover { background: var(--danger); color: var(--danger-ink); }
 
 .btn-ghost { background: transparent; border-color: transparent; box-shadow: none; color: var(--text-dim); }
 .btn-ghost:hover { background: var(--panel-2); color: var(--text); }
@@ -260,7 +260,7 @@
 
 .sort-select {
   height: 38px;
-  padding: 0 10px;
+  padding: 0 34px 0 10px;
   border: 1px solid var(--border-strong);
   border-radius: var(--radius);
   background-color: var(--panel);
@@ -383,6 +383,17 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.row-link {
+  padding: 0;
+  border: none;
+  background: none;
+  font-weight: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.row-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 3px; }
 
 .row .row-actions { display: flex; gap: 2px; opacity: 0; transition: opacity 0.1s; }
 .row:hover .row-actions, .row:focus-within .row-actions { opacity: 1; }
@@ -609,6 +620,7 @@
 
 .checklist-section { border-color: color-mix(in srgb, var(--danger) 35%, var(--border)); }
 .checklist-section .section-head { background: var(--danger-soft); }
+.checklist-section .count { color: var(--text-dim); }
 
 .checklist-note {
   padding: 10px 16px;
@@ -617,7 +629,11 @@
   border-bottom: 1px solid var(--border);
 }
 
-.check-row { cursor: pointer; }
+.check-row label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; cursor: pointer; }
+.check-row .row-main, .check-row .row-sub { display: block; }
+.check-row > .btn, .check-row > .chip { flex-shrink: 0; }
+
+@media (max-width: 480px) { .check-row > .chip { display: none; } }
 
 .check-row input[type="checkbox"] {
   width: 17px;
@@ -627,7 +643,7 @@
   cursor: pointer;
 }
 
-.check-row.is-revoked .row-title { text-decoration: line-through; opacity: 0.6; }
+.check-row.is-revoked .row-title { text-decoration: line-through; color: var(--text-faint); }
 .check-row.is-revoked .svc-icon { opacity: 0.5; }
 
 .back-link {

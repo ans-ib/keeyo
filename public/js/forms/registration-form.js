@@ -27,7 +27,7 @@ export function registrationModal({ key, reg = null, presetKind = null, presetSe
 
   const totpApps = CATALOG.totpApps.map((a) => `<option value="${esc(a)}"></option>`).join('');
   const keyOptions = state.keys.map((k) =>
-    `<option value="${k.id}" ${editing && k.id === reg.keyId ? 'selected' : ''}>${esc(`${tagNo(k.id)} · ${k.name}`)}</option>`).join('');
+    `<option value="${k.id}" ${editing && k.id === reg.keyId ? 'selected' : ''}>${esc(`${tagNo(k)} · ${k.name}`)}</option>`).join('');
 
   openModal({
     title: editing ? 'Edit registration' : `Add to "${key.name}"`,
@@ -90,7 +90,7 @@ export function registrationModal({ key, reg = null, presetKind = null, presetSe
         $('#totp-warn', form).style.display = (kind === 'totp' && model && model.totpSlots === 0) ? '' : 'none';
       }
       $$('#kind-seg button', form).forEach((b) =>
-        b.addEventListener('click', () => { kind = b.dataset.kind; applyKind(); }));
+        b.addEventListener('click', () => { kind = b.dataset.kind; form.touched = true; applyKind(); }));
       applyKind();
 
       if (!editing) {
@@ -103,6 +103,7 @@ export function registrationModal({ key, reg = null, presetKind = null, presetSe
         function select(svc) {
           selectedService = svc;
           createNew = false;
+          form.touched = true;
           input.parentElement.style.display = 'none';
           list.classList.remove('open');
           selectedBox.style.display = '';
@@ -115,6 +116,7 @@ export function registrationModal({ key, reg = null, presetKind = null, presetSe
         function selectCreate(name, url = '') {
           selectedService = { name };
           createNew = true;
+          form.touched = true;
           input.parentElement.style.display = 'none';
           list.classList.remove('open');
           selectedBox.style.display = '';
@@ -182,7 +184,10 @@ export function registrationModal({ key, reg = null, presetKind = null, presetSe
             else selectCreate(name, b.dataset.qpUrl || '');
           }));
 
-        if (presetService) select(presetService);
+        if (presetService) {
+          select(presetService);
+          form.touched = false;
+        }
 
         form.resetForNext = () => {
           clearSelection();

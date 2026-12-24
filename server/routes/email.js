@@ -6,6 +6,7 @@ const { asyncRoute } = require('../lib/async-route');
 const { requireAuth, requireSession, requireAdmin } = require('../middleware/require-auth');
 const rateLimit = require('../auth/rate-limit');
 const emailCfg = require('../auth/email');
+const origins = require('../auth/origins');
 const reset = require('../auth/reset');
 
 const router = express.Router();
@@ -14,9 +15,8 @@ router.post('/reset/request', asyncRoute(async (req, res) => {
   const ip = req.ip || 'unknown';
   if (!rateLimit.allowed(ip)) throw new ApiError(429, 'Too many attempts. Try again in a few minutes.');
   rateLimit.recordFailure(ip);
-  const baseUrl = `${req.protocol}://${req.get('host')}`;
   try {
-    await reset.request((req.body || {}).identifier, baseUrl);
+    await reset.request((req.body || {}).identifier, origins.forMail(req));
   } catch (err) {
     console.error('password reset email failed:', err.message);
   }

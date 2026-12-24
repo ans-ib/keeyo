@@ -124,18 +124,43 @@ function update(body) {
   return { configured: !!current() };
 }
 
-function resolveUser(claims, cfg) {
-  const username = oidc.usernameFrom(claims, cfg);
+function matchWithoutUsername(claims, { username, subject }) {
+  const linked = users.findByOidcSubject(subject);
+  if (linked) return linked.id;
   const existing = users.findByUsername(username);
-  if (existing) return existing.id;
-  if (cfg.adminBootstrap && users.count() === 0) {
-    return users.create({ username, passwordHash: users.SSO_PASSWORD, isAdmin: true });
+  if (!existing) return null;
+  const unclaimed = !!subject && existing.passwordHash === users.SSO_PASSWORD && !users.oidcSubjectOf(existing.id);
+  const sameEmail = claims.email_verified === true && !!existing.email && existing.email === String(claims.email).toLowerCase();
+  if (unclaimed || sameEmail) return existing.id;
+  throw new Error(claims.email_verified === true
+    ? `"${username}" already exists here. If it is yours, sign in with your password and set its email to ${claims.email}, then try again`
+    : `"${username}" already exists here, and your identity provider sent no username or verified email to prove it is yours`);
+}
+
+function matchByUsername({ username }) {
+  const existing = users.findByUsername(username);
+  return existing ? existing.id : null;
+}
+
+function createUser({ username, subject }, isAdmin) {
+  const id = users.create({ username, passwordHash: users.SSO_PASSWORD, isAdmin });
+  users.linkOidcSubject(id, subject);
+  return id;
+}
+
+function resolveUser(claims, cfg) {
+  const identity = oidc.identityFrom(claims, cfg);
+  const id = identity.usernameClaimed ? matchByUsername(identity) : matchWithoutUsername(claims, identity);
+  if (id) {
+    users.linkOidcSubject(id, identity.subject);
+    return id;
   }
-  if (!cfg.autoCreate) throw new Error(`No Keeyo account named "${username}" — ask your admin to create it`);
+  if (cfg.adminBootstrap && users.count() === 0) return createUser(identity, true);
+  if (!cfg.autoCreate) throw new Error(`No Keeyo account named "${identity.username}" — ask your admin to create it`);
   if (cfg.requireVerified && claims.email_verified !== true) {
     throw new Error('Your email address is not verified at the identity provider');
   }
-  return users.create({ username, passwordHash: users.SSO_PASSWORD, isAdmin: false });
+  return createUser(identity, false);
 }
 
 module.exports = { current, envLocked, adminView, update, resolveUser };

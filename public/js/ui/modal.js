@@ -1,10 +1,13 @@
 import { I } from '../icons.js';
 import { $, $$, esc } from '../lib/dom.js';
-import { bindValidation, hideError, showError, validateRequired } from './forms.js';
+import { bindValidation, hideError, linkLabels, showError, validateRequired } from './forms.js';
+import { toast } from './toast.js';
 
 export { fieldError } from './forms.js';
 
-export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = false, extraFootHTML = '', wide = false, onOpen, onSubmit }) {
+const UNSAVED_HINT = 'Nothing is saved yet — choose Cancel to discard it';
+
+export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = false, extraFootHTML = '', wide = false, stayOpenHint = '', onOpen, onSubmit }) {
   const root = $('#modal-root');
   root.innerHTML = `
     <div class="modal-overlay">
@@ -13,7 +16,7 @@ export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = fals
           <h2>${esc(title)}</h2>
           <button type="button" class="btn-icon" data-close aria-label="Close">${I.close}</button>
         </div>
-        <div class="modal-body"><div class="form-error"></div>${bodyHTML}</div>
+        <div class="modal-body"><div class="form-error" role="alert"></div>${bodyHTML}</div>
         <div class="modal-foot">
           ${extraFootHTML}
           <button type="button" class="btn btn-ghost" data-close>Cancel</button>
@@ -27,23 +30,35 @@ export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = fals
   form.setAttribute('role', 'dialog');
   form.setAttribute('aria-modal', 'true');
   form.setAttribute('aria-label', title);
+  form.tabIndex = -1;
   const prevFocus = document.activeElement;
   let closed = false;
+  let reminder = null;
+  form.touched = false;
+  form.busyHint = '';
 
   function close() {
     if (closed) return;
     closed = true;
     document.removeEventListener('keydown', onKey);
     overlay.classList.add('closing');
+    if (root.firstElementChild !== overlay) return;
     if (prevFocus && typeof prevFocus.focus === 'function' && document.contains(prevFocus)) prevFocus.focus();
     setTimeout(() => {
       if (root.firstElementChild === overlay) root.innerHTML = '';
-      else overlay.remove();
     }, 170);
+  }
+  function stay(hint) {
+    if (!reminder || !reminder.isConnected) reminder = toast(hint);
+  }
+  function dismiss() {
+    const hint = form.busyHint || stayOpenHint || (form.touched ? UNSAVED_HINT : '');
+    if (hint) stay(hint);
+    else close();
   }
   function onKey(e) {
     if (e.key === 'Escape') {
-      close();
+      dismiss();
       return;
     }
     if (e.key === 'Tab') {
@@ -52,7 +67,7 @@ export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = fals
       if (!focusables.length) return;
       const first = focusables[0];
       const last = focusables[focusables.length - 1];
-      if (e.shiftKey && document.activeElement === first) {
+      if (e.shiftKey && (document.activeElement === first || document.activeElement === form)) {
         e.preventDefault();
         last.focus();
       } else if (!e.shiftKey && document.activeElement === last) {
@@ -62,9 +77,18 @@ export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = fals
     }
   }
   document.addEventListener('keydown', onKey);
-  overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) close(); });
-  $$('[data-close]', form).forEach((b) => b.addEventListener('click', close));
+  overlay.addEventListener('mousedown', (e) => { if (e.target === overlay) dismiss(); });
+  $$('[data-close]', form).forEach((b) => b.addEventListener('click', () => {
+    if (form.busyHint) stay(form.busyHint);
+    else close();
+  }));
+  const noteEdit = (e) => {
+    if (e.target.autocomplete !== 'current-password') form.touched = true;
+  };
+  form.addEventListener('input', noteEdit);
+  form.addEventListener('change', noteEdit);
   bindValidation(form);
+  linkLabels(form);
 
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -74,8 +98,12 @@ export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = fals
     btn.disabled = true;
     try {
       await onSubmit(form, close);
-      if (form.keepOpen) form.keepOpen = false;
-      else close();
+      if (form.keepOpen) {
+        form.keepOpen = false;
+        form.touched = false;
+      } else {
+        close();
+      }
     } catch (err) {
       showError(form, err);
     } finally {
@@ -84,8 +112,7 @@ export function openModal({ title, bodyHTML, submitLabel = 'Save', danger = fals
   });
 
   if (onOpen) onOpen(form, close);
-  const first = $('input, select, textarea', form);
-  if (first) first.focus();
+  ($('input, select, textarea', form) || form).focus();
   return { form, close };
 }
 

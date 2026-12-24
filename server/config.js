@@ -2,9 +2,32 @@
 
 const path = require('node:path');
 
+const DEFAULT_SNAPSHOTS = 7;
+
 function flag(name) {
   const value = process.env[name];
   return value === '1' || value === 'true';
+}
+
+function proxyHops(value) {
+  if (value === 'true') return 1;
+  const hops = Number(value);
+  return Number.isInteger(hops) && hops > 0 ? hops : false;
+}
+
+function publicOrigin(value) {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'http:' || url.protocol === 'https:') return url.origin;
+  } catch {}
+  console.warn('KEEYO_BASE_URL is not a full http(s) address, ignoring it');
+  return '';
+}
+
+function snapshotCount(value) {
+  const count = Number(value);
+  return value !== undefined && value !== '' && Number.isInteger(count) && count >= 0 ? count : DEFAULT_SNAPSHOTS;
 }
 
 const config = {
@@ -12,7 +35,9 @@ const config = {
   host: process.env.HOST || '0.0.0.0',
   dataDir: process.env.DATA_DIR || path.join(__dirname, '..', 'data'),
 
-  trustProxy: flag('TRUST_PROXY'),
+  baseUrl: publicOrigin(process.env.KEEYO_BASE_URL),
+  trustProxy: proxyHops(process.env.TRUST_PROXY),
+  snapshots: snapshotCount(process.env.KEEYO_SNAPSHOTS),
 
   jsonBodyLimit: '16mb',
 

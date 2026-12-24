@@ -57,9 +57,11 @@ function findByName(userId, name) {
   return db.prepare('SELECT id FROM services WHERE user_id = ? AND name = ? COLLATE NOCASE').get(userId, name) || null;
 }
 
-function insert(userId, s) {
-  const info = db.prepare('INSERT INTO services (user_id, name, url, icon, notes) VALUES (?, ?, ?, ?, ?)')
-    .run(userId, s.name, s.url, s.icon, s.notes);
+function insert(userId, s, createdAt = '') {
+  const info = db.prepare(`
+    INSERT INTO services (user_id, name, url, icon, notes, created_at)
+    VALUES (?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
+  `).run(userId, s.name, s.url, s.icon, s.notes, createdAt);
   return Number(info.lastInsertRowid);
 }
 

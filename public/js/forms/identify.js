@@ -1,10 +1,26 @@
 import { lookupAaguid } from '../catalog.js';
 import { I } from '../icons.js';
-import { $, esc } from '../lib/dom.js';
-import { detectKey, identifyAssertion } from '../lib/webauthn.js';
+import { api } from '../lib/api.js';
+import { $, esc, parseDate } from '../lib/dom.js';
+import { detectKey, explainKeyError, identifyAssertion } from '../lib/webauthn.js';
+import { refresh } from '../router.js';
 import { STATUS_LABEL, regsForKey, state } from '../state.js';
-import { keyVisual, tagNo } from '../ui/key-art.js';
+import { keyHref, keyVisual, tagNo } from '../ui/key-art.js';
 import { openModal } from '../ui/modal.js';
+
+const testedToday = (key) =>
+  !!key.verifiedAt && parseDate(key.verifiedAt).toDateString() === new Date().toDateString();
+
+async function countAsTested(key) {
+  if (testedToday(key)) return true;
+  try {
+    await api(`/keys/${key.id}/verify`, { method: 'POST', body: {} });
+  } catch {
+    return false;
+  }
+  refresh();
+  return true;
+}
 
 export function identifyModal() {
   const pairedCount = state.keys.filter((k) => k.credentialId).length;
@@ -36,23 +52,24 @@ export function identifyModal() {
 
       const result = $('#identify-result', form);
 
-      function showKey(key) {
+      function showKey(key, tested) {
         const regs = regsForKey(key.id);
         result.innerHTML = `
           <div class="detected-banner ok" style="text-align:left;margin-top:6px">
             <div>${keyVisual(key, 54)}</div>
             <div>
-              <b>${esc(key.name)}</b> <span class="tag-no">${tagNo(key.id)}</span>
+              <b>${esc(key.name)}</b> <span class="tag-no">${tagNo(key)}</span>
               <span class="status-badge status-${esc(key.status)}">${STATUS_LABEL[key.status]}</span>
               <div class="hint">${esc([key.vendor, key.model].filter(Boolean).join(' / ') || 'model unknown')}
                 · ${regs.length} registration${regs.length === 1 ? '' : 's'}
+                ${tested ? ' · marked as tested today' : ''}
                 ${key.status === 'lost' ? ' · marked LOST — found it? Update its status.' : ''}</div>
-              <div style="margin-top:9px"><button type="button" class="btn btn-sm" data-id-open="${key.id}">Open its record</button></div>
+              <div style="margin-top:9px"><button type="button" class="btn btn-sm" data-open-key>Open its record</button></div>
             </div>
           </div>`;
-        $('[data-id-open]', result).addEventListener('click', () => {
+        $('[data-open-key]', result).addEventListener('click', () => {
           close();
-          location.hash = `#/keys/${key.id}`;
+          location.hash = keyHref(key);
         });
       }
 
@@ -67,13 +84,12 @@ export function identifyModal() {
           try {
             const key = await identifyAssertion(controller.signal);
             if (!document.contains(form)) return;
-            if (key) showKey(key);
+            if (key) showKey(key, await countAsTested(key));
             else result.innerHTML = '<span class="chip warn">The key answered, but no record matches — was it deleted?</span>';
           } catch (err) {
             if (!document.contains(form)) return;
-            result.innerHTML = `<span class="chip warn">${esc(err.name === 'NotAllowedError' || err.name === 'AbortError'
-              ? 'No paired key answered — it may not be paired, or it timed out. Try reading the model below.'
-              : err.message)}</span>`;
+            const message = explainKeyError(err, 'No paired key answered — it may not be paired, or it timed out. Try reading the model below.');
+            result.innerHTML = `<span class="chip warn">${esc(message)}</span>`;
           } finally {
             if (document.contains(form)) {
               identifyBtn.classList.remove('scanning');
@@ -101,11 +117,11 @@ export function identifyModal() {
             hit.models.includes(k.model) || k.model === hit.label);
           result.innerHTML = `<span class="chip ok">✓ ${esc(hit.label)}</span>
             <div class="hint" style="margin-top:6px">${candidates.length
-              ? `Model matches ${candidates.map((k) => `${tagNo(k.id)} “${esc(k.name)}”`).join(', ')} — pair your keys for exact identification.`
+              ? `Model matches ${candidates.map((k) => `${tagNo(k)} “${esc(k.name)}”`).join(', ')} — pair your keys for exact identification.`
               : 'No key on file has this model — maybe it needs registering?'}</div>`;
         } catch (err) {
           if (!document.contains(form)) return;
-          result.innerHTML = `<span class="chip warn">${esc(err.name === 'NotAllowedError' ? 'Cancelled or timed out' : err.message)}</span>`;
+          result.innerHTML = `<span class="chip warn">${esc(explainKeyError(err))}</span>`;
         }
       });
     },

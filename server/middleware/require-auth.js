@@ -2,6 +2,7 @@
 
 const sessions = require('../auth/sessions');
 const users = require('../auth/users');
+const origins = require('../auth/origins');
 const accessTokens = require('../auth/access-tokens');
 
 function requireAuth(req, res, next) {
@@ -21,6 +22,7 @@ function requireAuth(req, res, next) {
     res.status(401).json({ error: 'Not signed in', needsSetup: users.count() === 0 });
     return;
   }
+  if (user.isAdmin) origins.learn(req);
   req.user = user;
   next();
 }

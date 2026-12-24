@@ -9,7 +9,7 @@ npm run dev        # same, restarts when server/ changes
 npm test           # API suite on node:test, nothing to install
 ```
 
-Node 22.13 or newer is required (`.nvmrc`). `DATA_DIR` and `PORT` override the defaults; the full list of environment variables is in `server/config.js`.
+Node 22.13 or newer is required. `.nvmrc` and the Docker image use 24, and CI runs the tests on 22 and 24. `DATA_DIR` and `PORT` override the defaults; the full list of environment variables is in `server/config.js`.
 
 ## Ground rules
 

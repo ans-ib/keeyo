@@ -75,20 +75,9 @@ export function keyArt(key, size = 100) {
   return `<svg viewBox="${vb}" width="${w}" height="${h}" aria-hidden="true">${inner}</svg>`;
 }
 
-export function barcodeSVG(id, width = 72, height = 16) {
-  let seed = (id * 2654435761) >>> 0;
-  const bars = [];
-  let x = 0;
-  while (x < width - 3) {
-    seed = (seed * 1103515245 + 12345) >>> 0;
-    const bw = 1 + (seed % 3);
-    if ((seed >> 4) % 3 !== 0) bars.push(`<rect x="${x}" y="0" width="${bw}" height="${height}" fill="currentColor"/>`);
-    x += bw + 1;
-  }
-  return `<svg viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" aria-hidden="true">${bars.join('')}</svg>`;
-}
+export const tagNo = (key) => `KY-${String(key.tagNo).padStart(3, '0')}`;
 
-export const tagNo = (id) => `KY-${String(id).padStart(3, '0')}`;
+export const keyHref = (key) => `#/keys/${key.tagNo}`;
 
 export function qrSVG(text) {
   try {

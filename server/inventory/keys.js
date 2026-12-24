@@ -10,10 +10,12 @@ const events = require('./events');
 const STATUSES = ['active', 'backup', 'lost', 'retired'];
 const DEFAULT_COLOR = '#2dd4bf';
 const MAX_IMAGE_CHARS = 500000;
+const MAX_PASSKEY_SLOTS = 10000;
 
-const COLUMNS = `id, name, vendor, model, serial, color,
+const COLUMNS = `id, tag_no AS tagNo, name, vendor, model, serial, color,
   form_factor AS formFactor, status, purchased_at AS purchasedAt, notes, image,
   credential_id AS credentialId, verified_at AS verifiedAt, prf_enabled AS prfEnabled,
+  passkey_slots AS passkeySlots,
   CASE WHEN secret != '' THEN 1 ELSE 0 END AS hasSecret,
   CASE WHEN secret LIKE 'enc:v1:%' THEN 1 ELSE 0 END AS secretEncrypted,
   created_at AS createdAt`;
@@ -28,12 +30,17 @@ function sanitize(body) {
     model: str(body.model, { label: 'model', max: 120 }),
     serial: str(body.serial, { label: 'serial', max: 120 }),
     color: HEX_COLOR_RE.test(color) ? color.toLowerCase() : DEFAULT_COLOR,
-    formFactor: str(body.formFactor, { label: 'form factor', max: 40 }) || 'usb-a',
+    formFactor: str(body.formFactor, { label: 'form factor', max: 60 }) || 'usb-a',
     status: oneOf(body.status, STATUSES, 'active'),
     purchasedAt: str(body.purchasedAt, { label: 'purchase date', max: 40 }),
     notes: str(body.notes, { label: 'notes', max: 2000 }),
     image: IMAGE_DATA_URL_RE.test(image) ? image : '',
   };
+}
+
+function passkeySlots(body) {
+  const slots = Number(body.passkeySlots);
+  return Number.isInteger(slots) && slots > 0 && slots <= MAX_PASSKEY_SLOTS ? slots : 0;
 }
 
 function get(userId, id) {
@@ -46,13 +53,17 @@ function list(userId) {
   return db.prepare(`SELECT ${COLUMNS} FROM keys WHERE user_id = ? ORDER BY created_at, id`).all(userId);
 }
 
-function insert(userId, k, credential, secret, verifiedAt = '') {
+function nextTag(userId) {
+  return db.prepare('UPDATE users SET last_tag = last_tag + 1 WHERE id = ? RETURNING last_tag AS tag').get(userId).tag;
+}
+
+function insert(userId, k, { credential = null, secret = '', verifiedAt = '', slots = 0, tagNo = 0, createdAt = '' } = {}) {
   const info = db.prepare(`
-    INSERT INTO keys (user_id, name, vendor, model, serial, color, form_factor, status, purchased_at, notes,
-      image, credential_id, public_key, credential_alg, secret, verified_at, prf_enabled)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO keys (user_id, tag_no, name, vendor, model, serial, color, form_factor, status, purchased_at, notes,
+      image, credential_id, public_key, credential_alg, secret, verified_at, prf_enabled, passkey_slots, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, COALESCE(NULLIF(?, ''), datetime('now')))
   `).run(
-    userId, k.name, k.vendor, k.model, k.serial, k.color, k.formFactor, k.status, k.purchasedAt, k.notes,
+    userId, tagNo || nextTag(userId), k.name, k.vendor, k.model, k.serial, k.color, k.formFactor, k.status, k.purchasedAt, k.notes,
     k.image,
     credential ? credential.id : '',
     credential ? credential.publicKeyPem : '',
@@ -60,6 +71,8 @@ function insert(userId, k, credential, secret, verifiedAt = '') {
     secret,
     verifiedAt,
     credential ? credential.prfEnabled : 0,
+    slots,
+    createdAt,
   );
   return Number(info.lastInsertRowid);
 }
@@ -67,12 +80,19 @@ function insert(userId, k, credential, secret, verifiedAt = '') {
 function create(userId, body) {
   const k = sanitize(body);
   const credential = webauthn.parseCredential(body.credential);
-  const secret = secretNotes.fromBody(body);
-  const id = insert(userId, k, credential, secret || '');
-  const model = [k.vendor, k.model].filter(Boolean).join(' ') || 'unknown model';
-  events.log(userId, id, 'created', `Registered — ${model}${credential ? ' (paired)' : ''}`);
-  if (secret) events.log(userId, id, 'secret-set', 'Secret note stored');
+  const secret = secretNotes.fromBody(body) || '';
+  const id = tx(() => {
+    const keyId = insert(userId, k, { credential, secret, slots: passkeySlots(body) });
+    const model = [k.vendor, k.model].filter(Boolean).join(' ') || 'unknown model';
+    events.log(userId, keyId, 'created', `Registered — ${model}${credential ? ' (paired)' : ''}`);
+    if (secret) events.log(userId, keyId, 'secret-set', 'Secret note stored');
+    return keyId;
+  });
   return get(userId, id);
+}
+
+function samePairing(current, credential) {
+  return current.credentialId === credential.id && current.publicKeyPem === credential.publicKeyPem;
 }
 
 function update(userId, id, body) {
@@ -80,6 +100,7 @@ function update(userId, id, body) {
   const k = sanitize(body);
   const credential = webauthn.parseCredential(body.credential);
   const secret = secretNotes.fromBody(body);
+  const slots = passkeySlots(body);
 
   tx(() => {
     db.prepare(`
@@ -88,9 +109,10 @@ function update(userId, id, body) {
       WHERE user_id = ? AND id = ?
     `).run(k.name, k.vendor, k.model, k.serial, k.color, k.formFactor, k.status, k.purchasedAt, k.notes, k.image, userId, id);
 
+    if (slots) db.prepare('UPDATE keys SET passkey_slots = ? WHERE user_id = ? AND id = ?').run(slots, userId, id);
     if (credential) {
-      if (before.hasSecret && before.credentialId && before.credentialId !== credential.id && secret === undefined) {
-        throw new ApiError(403, 'This key holds a secret note bound to its current pairing — clear or replace the note to re-pair');
+      if (before.hasSecret && secret === undefined && !samePairing(pairing(userId, id), credential)) {
+        throw new ApiError(403, 'This key holds a secret note — clear or replace the note to pair it again');
       }
       db.prepare('UPDATE keys SET credential_id = ?, public_key = ?, credential_alg = ?, prf_enabled = ? WHERE user_id = ? AND id = ?')
         .run(credential.id, credential.publicKeyPem, credential.alg, credential.prfEnabled, userId, id);
@@ -129,4 +151,6 @@ function pairing(userId, id) {
   return row;
 }
 
-module.exports = { STATUSES, COLUMNS, sanitize, get, list, insert, create, update, markVerified, remove, pairing };
+module.exports = {
+  STATUSES, COLUMNS, sanitize, passkeySlots, get, list, insert, create, update, markVerified, remove, pairing,
+};

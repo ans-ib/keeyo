@@ -2,25 +2,26 @@ import { pickKeyModal } from '../forms/registration-form.js';
 import { serviceModal } from '../forms/service-form.js';
 import { I } from '../icons.js';
 import { api } from '../lib/api.js';
-import { $, $$, esc } from '../lib/dom.js';
+import { $, $$, esc, siteHref } from '../lib/dom.js';
 import { KIND_CHIP, KIND_LABEL, STATUS_LABEL, keyById, regsForService, serviceById, state } from '../state.js';
+import { keyHref } from '../ui/key-art.js';
 import { openModal } from '../ui/modal.js';
 import { serviceIconHTML } from '../ui/service-icon.js';
 import { deleteWithUndo } from '../ui/undo.js';
 
 const MAX_PILLS = 3;
 
-function serviceCoverage(svcId) {
-  const regs = regsForService(svcId);
-  const keys = [...new Set(regs.map((r) => r.keyId))].map(keyById).filter(Boolean);
-  const usable = keys.filter((k) => k.status === 'active' || k.status === 'backup');
-  return { regs, keys, usable };
+const keysOnService = (svcId) =>
+  [...new Set(regsForService(svcId).map((r) => r.keyId))].map(keyById).filter(Boolean);
+
+function matchesSearch(svc, q) {
+  const regs = regsForService(svc.id).flatMap((r) => [r.account, r.notes]);
+  return [svc.name, svc.url, svc.notes, ...regs].join(' ').toLowerCase().includes(q);
 }
 
 function listHTML() {
   const q = state.svcSearch.trim().toLowerCase();
-  const services = state.services.filter((s) =>
-    !q || s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q));
+  const services = state.services.filter((s) => !q || matchesSearch(s, q));
 
   let list;
   if (state.services.length === 0) {
@@ -31,12 +32,12 @@ function listHTML() {
       </div>`;
   } else {
     const cards = services.map((svc) => {
-      const { keys } = serviceCoverage(svc.id);
+      const keys = keysOnService(svc.id);
       const open = state.svcOpen === svc.id;
       const shown = keys.slice(0, MAX_PILLS);
       const keyPills = shown.map((k) =>
         `<span class="key-pill ${k.status === 'lost' || k.status === 'retired' ? 'lost' : ''}"
-          title="${STATUS_LABEL[k.status]}" data-goto-key="${k.id}">
+          title="${STATUS_LABEL[k.status]}" data-goto="${keyHref(k)}">
           <span class="kp-dot" style="background:${esc(k.color)}"></span>${esc(k.name)}</span>`).join('')
         + (keys.length > MAX_PILLS ? `<span class="key-pill more">+${keys.length - MAX_PILLS}</span>` : '');
       return `
@@ -128,7 +129,7 @@ function bindList(host) {
       }
     };
     head.addEventListener('click', (e) => {
-      if (e.target.closest('[data-goto-key]')) return;
+      if (e.target.closest('.key-pill[data-goto]')) return;
       toggle();
     });
     head.addEventListener('keydown', (e) => {
@@ -136,10 +137,8 @@ function bindList(host) {
     });
   });
 
-  $$('[data-goto-key]', host).forEach((dot) =>
-    dot.addEventListener('click', () => { location.hash = `#/keys/${dot.dataset.gotoKey}`; }));
   $$('[data-goto]', host).forEach((b) =>
-    b.addEventListener('click', () => { location.hash = `#/keys/${b.dataset.goto}`; }));
+    b.addEventListener('click', () => { location.hash = b.dataset.goto; }));
   $$('[data-edit-svc]', host).forEach((b) =>
     b.addEventListener('click', () => {
       const svc = serviceById(Number(b.dataset.editSvc));
@@ -173,9 +172,8 @@ function bindList(host) {
 }
 
 function svcKeyRows(svcId) {
-  const { regs } = serviceCoverage(svcId);
   const byKey = new Map();
-  for (const r of regs) {
+  for (const r of regsForService(svcId)) {
     if (!byKey.has(r.keyId)) byKey.set(r.keyId, []);
     byKey.get(r.keyId).push(r);
   }
@@ -197,7 +195,7 @@ function svcKeyRows(svcId) {
           </div>
           ${subParts.length ? `<div class="row-sub">${esc(subParts.join(' · '))}</div>` : ''}
         </div>
-        ${k ? `<button type="button" class="btn btn-sm btn-ghost" data-goto="${k.id}">Open key</button>` : ''}
+        ${k ? `<button type="button" class="btn btn-sm btn-ghost" data-goto="${keyHref(k)}">Open key</button>` : ''}
       </div>`;
   }).join('');
 }
@@ -206,12 +204,13 @@ export function serviceDetailModal(svcId) {
   const svc = serviceById(svcId);
   if (!svc) return;
   const regRows = svcKeyRows(svcId);
+  const site = siteHref(svc.url);
 
   openModal({
     title: svc.name,
     submitLabel: 'Edit service',
     bodyHTML: `
-      ${svc.url ? `<p class="small" style="margin-top:0"><a href="${esc(/^https?:\/\//i.test(svc.url) ? svc.url : 'https://' + svc.url)}" target="_blank" rel="noopener">${esc(svc.url)}</a></p>` : ''}
+      ${svc.url ? `<p class="small" style="margin-top:0">${site ? `<a href="${esc(site)}" target="_blank" rel="noopener noreferrer">${esc(svc.url)}</a>` : esc(svc.url)}</p>` : ''}
       ${svc.notes ? `<p class="small muted" style="white-space:pre-wrap">${esc(svc.notes)}</p>` : ''}
       <div class="section" style="margin:0"><div class="row-list">
         ${regRows || '<div class="section-empty">Not registered on any key yet.</div>'}
@@ -220,7 +219,7 @@ export function serviceDetailModal(svcId) {
       <button type="button" class="btn btn-sm" data-reg-more>${I.plus} Another key</button>`,
     onOpen: (form, close) => {
       $$('[data-goto]', form).forEach((b) =>
-        b.addEventListener('click', () => { close(); location.hash = `#/keys/${b.dataset.goto}`; }));
+        b.addEventListener('click', () => { close(); location.hash = b.dataset.goto; }));
       $('[data-reg-more]', form).addEventListener('click', () => {
         close();
         pickKeyModal(svc);

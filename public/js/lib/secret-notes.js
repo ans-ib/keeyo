@@ -1,5 +1,6 @@
 import { api } from './api.js';
 import { b64urlToBuf, bufToB64url } from './dom.js';
+import { descriptorsFor, requireSecurityKeys } from './webauthn.js';
 
 const isEncryptedNote = (s) => typeof s === 'string' && s.startsWith('enc:v1:');
 
@@ -29,10 +30,11 @@ async function decryptNote(envelope, prfOutput) {
 }
 
 export async function derivePrfForKey(credentialId, saltBytes) {
+  requireSecurityKeys();
   const assertion = await navigator.credentials.get({
     publicKey: {
       challenge: crypto.getRandomValues(new Uint8Array(32)),
-      allowCredentials: [{ type: 'public-key', id: b64urlToBuf(credentialId) }],
+      allowCredentials: descriptorsFor([credentialId]),
       userVerification: 'discouraged',
       extensions: { prf: { eval: { first: saltBytes } } },
       timeout: 60000,
@@ -44,10 +46,11 @@ export async function derivePrfForKey(credentialId, saltBytes) {
 }
 
 export async function revealSecret(key) {
+  requireSecurityKeys();
   const ch = await api(`/keys/${key.id}/reveal-challenge`, { method: 'POST', body: {} });
   const publicKey = {
     challenge: b64urlToBuf(ch.challenge),
-    allowCredentials: [{ type: 'public-key', id: b64urlToBuf(key.credentialId) }],
+    allowCredentials: descriptorsFor([key.credentialId]),
     userVerification: 'discouraged',
     timeout: 60000,
   };

@@ -7,11 +7,12 @@ const { str, AAGUID_RE } = require('../lib/validate');
 const TYPES = ['vendor', 'model', 'form-factor', 'color'];
 const COLUMNS = 'id, type, value, extra, created_at AS createdAt';
 const MAX_PER_TYPE = 500;
+const MAX_VALUE = { vendor: 80, model: 120, 'form-factor': 60, color: 20 };
 
 function sanitize(body) {
   const type = body.type;
   if (!TYPES.includes(type)) throw new ApiError(400, 'Invalid catalog type');
-  let value = str(body.value, { required: true, label: 'Value', max: 60 });
+  let value = str(body.value, { required: true, label: 'Value', max: MAX_VALUE[type] });
   const extraIn = body.extra && typeof body.extra === 'object' ? body.extra : {};
   const extra = {};
   if (type === 'color') {
@@ -20,7 +21,7 @@ function sanitize(body) {
   }
   if (type === 'model') {
     extra.vendor = str(extraIn.vendor, { label: 'vendor', max: 80 });
-    extra.formFactor = str(extraIn.formFactor, { label: 'form factor', max: 40 });
+    extra.formFactor = str(extraIn.formFactor, { label: 'form factor', max: 60 });
     const aaguid = str(extraIn.aaguid, { label: 'aaguid', max: 40 }).toLowerCase();
     if (AAGUID_RE.test(aaguid)) extra.aaguid = aaguid;
     if (extraIn.nfc) extra.nfc = true;

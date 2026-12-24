@@ -101,7 +101,7 @@
 .danger-area .text { flex: 1; min-width: 220px; }
 .danger-area b { display: block; font-size: 15px; margin-bottom: 3px; }
 .danger-area p { margin: 0; color: var(--text-dim); font-size: 13.5px; }
-.danger-area .btn-danger { background: var(--danger); color: #fff; }
+.danger-area .btn-danger { background: var(--danger); color: var(--danger-ink); }
 .danger-area .btn-danger:hover { background: color-mix(in srgb, var(--danger) 86%, black); }
 
 .danger-area + .danger-area { margin-top: 12px; }

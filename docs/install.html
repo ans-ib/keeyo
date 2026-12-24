@@ -24,7 +24,7 @@
 <main class="page">
   <p class="eyebrow">Form K-00 · Installation</p>
   <h1>Install</h1>
-  <p class="lead">One container, one volume, one port. All data lives in a single SQLite file.</p>
+  <p class="lead">One container, one volume, one port. All data lives in one SQLite database.</p>
 
   <h2>Docker (recommended)</h2>
   <pre><code>docker run -d --name keeyo \
@@ -63,15 +63,17 @@ npm start          # http://localhost:5390, data in ./data</code></pre>
     <thead><tr><th>Variable</th><th>Default</th><th>What it does</th></tr></thead>
     <tbody>
       <tr><td><code>PORT</code></td><td><code>5390</code></td><td>Web server port.</td></tr>
-      <tr><td><code>DATA_DIR</code></td><td><code>/data</code></td><td>Where the SQLite database lives.</td></tr>
+      <tr><td><code>DATA_DIR</code></td><td><code>/data</code></td><td>Where the SQLite database and its nightly snapshots live.</td></tr>
+      <tr><td><code>KEEYO_SNAPSHOTS</code></td><td><code>7</code></td><td>How many nightly database snapshots to keep. <code>0</code> turns them off. See Backups below.</td></tr>
+      <tr><td><code>KEEYO_BASE_URL</code></td><td>unset</td><td>The address people open, e.g. <code>https://keys.example.com</code>. Used in password-reset links and for the SSO redirect. If unset, reset links only ever use an address an administrator has opened Keeyo on.</td></tr>
       <tr><td><code>SESSION_TTL_DAYS</code></td><td><code>30</code></td><td>How long sign-ins last.</td></tr>
       <tr><td><code>REGISTRY_REFRESH_DAYS</code></td><td><code>7</code></td><td>How often the FIDO device registry is re-fetched.</td></tr>
       <tr><td><code>KEEYO_OFFLINE</code></td><td>unset</td><td>Set <code>1</code> to block all outbound requests (registry updates off).</td></tr>
-      <tr><td><code>TRUST_PROXY</code></td><td>unset</td><td>Set <code>1</code> <b>only behind a reverse proxy</b> so <code>X-Forwarded-*</code> headers are honored.</td></tr>
+      <tr><td><code>TRUST_PROXY</code></td><td>unset</td><td>How many reverse proxies are in front of Keeyo, so their <code>X-Forwarded-*</code> headers are honored: <code>1</code> for one, <code>2</code> for two in a row (Cloudflare, then Nginx Proxy Manager). <b>Leave it unset without a proxy.</b> Too high a number lets visitors fake their address and dodge the sign-in limit.</td></tr>
       <tr><td><code>KEEYO_DISABLE_MFA</code></td><td>unset</td><td>Set <code>1</code> to skip every sign-in second factor — security keys and authenticator codes (lockout recovery).</td></tr>
       <tr><td><code>KEEYO_OIDC_ISSUER</code></td><td>unset</td><td>OIDC issuer URL — setting this (plus client id/secret) enables single sign-on. See below.</td></tr>
       <tr><td><code>KEEYO_OIDC_CLIENT_ID</code></td><td>unset</td><td>OIDC client id.</td></tr>
-      <tr><td><code>KEEYO_OIDC_CLIENT_SECRET</code></td><td>unset</td><td>OIDC client secret. Leave empty for public clients (PKCE-only) — Cosmos's built-in OpenID works this way.</td></tr>
+      <tr><td><code>KEEYO_OIDC_CLIENT_SECRET</code></td><td>unset</td><td>OIDC client secret. Leave empty for public clients (PKCE-only) — Cosmos's built-in OpenID works this way. Both <code>client_secret_post</code> and <code>client_secret_basic</code> are supported.</td></tr>
       <tr><td><code>KEEYO_OIDC_ADMIN_BOOTSTRAP</code></td><td>unset</td><td>Set <code>1</code> on a fresh instance to skip the setup screen: the first person to sign in through SSO becomes the admin, and password setup is refused. Closes the first-visit race behind platforms like Cosmos.</td></tr>
       <tr><td><code>KEEYO_OIDC_NAME</code></td><td><code>SSO</code></td><td>Label on the sign-in button (e.g. <code>Authentik</code>).</td></tr>
       <tr><td><code>KEEYO_OIDC_AUTO_CREATE</code></td><td><code>1</code></td><td>Set <code>0</code> to refuse SSO sign-ins for usernames that don't already exist in Keeyo.</td></tr>
@@ -96,29 +98,36 @@ npm start          # http://localhost:5390, data in ./data</code></pre>
     <li>Set the environment variables: <code>KEEYO_OIDC_ISSUER</code> to the provider's OpenID issuer URL (e.g. <code>https://auth.example.com/application/o/keeyo/</code>), plus <code>KEEYO_OIDC_CLIENT_ID</code>, <code>KEEYO_OIDC_CLIENT_SECRET</code>, and <code>KEEYO_OIDC_NAME=Authentik</code>.</li>
     <li>Restart Keeyo — a <i>Continue with Authentik</i> button appears on the sign-in page.</li>
   </ol>
-  <p>SSO users are matched by username (<code>preferred_username</code>, falling back to the email's local part) and created automatically on first sign-in as regular users — admins are only ever appointed locally. SSO accounts have no Keeyo password, and Keeyo's own second factor is skipped for them: your identity provider owns their authentication, including MFA. Password sign-in keeps working alongside SSO for local accounts.</p>
+  <p>SSO users are matched by username (<code>preferred_username</code>) and created automatically on first sign-in as regular users — admins are only ever appointed locally, under Settings → Users. If the provider sends no username (Google doesn't), new accounts are named after the part of the email before the @, and an existing password account with that name only opens if its email in Keeyo is the same and the provider has verified it. SSO accounts have no Keeyo password, and Keeyo's own second factor is skipped for them: your identity provider owns their authentication, including MFA. Password sign-in keeps working alongside SSO for local accounts.</p>
 
   <h2>Email &amp; password reset</h2>
-  <p>Configure SMTP in <b>Settings → Email</b> (or via the <code>KEEYO_SMTP_*</code> variables, which lock the panel) and a <i>Forgot password?</i> link appears on the sign-in page. Users set their address under Settings → Account; reset links are single-use, expire after 45 minutes, and revoke every session of the account when used. Accounts created by SSO have no password and are excluded. The SMTP client is built in — no relay container needed — and speaks TLS, STARTTLS or plain.</p>
+  <p>Configure SMTP in <b>Settings → Email</b> (or via the <code>KEEYO_SMTP_*</code> variables, which lock the panel) and a <i>Forgot password?</i> link appears on the sign-in page. Users set their address under Settings → Account; reset links are single-use, expire after 45 minutes, and revoke every session and access token of the account when used. The links point at <code>KEEYO_BASE_URL</code>, or at an address an administrator has opened Keeyo on. Accounts created by SSO have no password and are excluded. The SMTP client is built in — no relay container needed — and speaks TLS, STARTTLS or plain.</p>
 
   <h2>Reverse proxy &amp; HTTPS</h2>
-  <p>Keeyo speaks plain HTTP; put your reverse proxy in front for TLS and set <code>TRUST_PROXY=1</code>. Caddy example:</p>
+  <p>Keeyo speaks plain HTTP; put your reverse proxy in front for TLS and set <code>TRUST_PROXY=1</code> (or the number of proxies, if there are several in a row). Caddy example:</p>
   <pre><code>keys.example.com {
     reverse_proxy keeyo:5390
 }</code></pre>
-  <div class="note"><span>⚠</span><span><b>HTTPS matters more than usual here.</b> The WebAuthn features — key scanning, identification, tap-to-reveal, security-key login — only work from <code>localhost</code> or an HTTPS origin. On a plain-HTTP LAN IP they politely disable themselves. Browsers also refuse WebAuthn on raw IP addresses, so use a hostname.</span></div>
+  <div class="note"><span>⚠</span><span><b>HTTPS matters more than usual here.</b> The WebAuthn features — key scanning, identification, tap-to-reveal, security-key login — only work from <code>localhost</code> or an HTTPS origin. On a plain-HTTP LAN IP they stay off, and Keeyo tells you why. Browsers also refuse WebAuthn on raw IP addresses, so use a hostname.</span></div>
 
   <h2>Backups</h2>
   <ul>
-    <li><b>Everything:</b> back up the <code>/data</code> volume — the SQLite file is the complete state, file attachments included.</li>
-    <li><b>Portable:</b> Settings → Account → <i>Export data</i> gives a JSON file with keys, services, registrations, catalog and secret notes (in plain text — guard it). Attachments are not in the JSON.</li>
+    <li><b>Everything:</b> once a day Keeyo writes a complete copy of its database, file attachments included, to <code>/data/backups/keeyo-YYYY-MM-DD.db</code> and keeps the last seven. Copy that folder to another machine. Don't copy <code>keeyo.db</code> on its own while Keeyo is running: recent changes are still in <code>keeyo.db-wal</code> next to it.</li>
+    <li><b>Portable:</b> Settings → Account → <i>Export JSON</i> gives one file with your keys, tag numbers, services, registrations, catalog, attachments and logbook. Importing it brings all of that back, so printed tags keep working. Secret notes that aren't end-to-end encrypted are included only if you enter your password, and then in plain text — guard that file.</li>
     <li><b>Human-readable:</b> CSV export and a printable register sheet exist for paper people.</li>
   </ul>
+
+  <h3>Restoring a snapshot</h3>
+  <p>Stop Keeyo, delete <code>keeyo.db-wal</code> and <code>keeyo.db-shm</code>, copy the snapshot over <code>keeyo.db</code>, and start it again:</p>
+  <pre><code>docker stop keeyo
+docker run --rm -v keeyo-data:/data ghcr.io/ans-ib/keeyo:latest sh -c \
+  "cd /data &amp;&amp; rm -f keeyo.db-wal keeyo.db-shm &amp;&amp; cp backups/keeyo-2026-01-31.db keeyo.db"
+docker start keeyo</code></pre>
 
   <h2>Locked out?</h2>
   <p>On the server (or in the container):</p>
   <pre><code>docker exec -it keeyo node scripts/reset-password.js &lt;username&gt; &lt;new-password&gt;</code></pre>
-  <p>This resets the password, signs out all sessions and removes every second factor on the account — sign-in security keys, the authenticator app, and recovery codes. Alternatively, start Keeyo once with <code>KEEYO_DISABLE_MFA=1</code> to skip the second factor.</p>
+  <p>This resets the password, signs out all sessions, revokes access tokens and removes every second factor on the account — sign-in security keys, the authenticator app, and recovery codes. Alternatively, start Keeyo once with <code>KEEYO_DISABLE_MFA=1</code> to skip the second factor.</p>
 </main>
 
 <footer class="footer">

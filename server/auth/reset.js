@@ -6,6 +6,8 @@ const { ApiError } = require('../lib/errors');
 const { hashPassword } = require('../lib/password');
 const users = require('./users');
 const email = require('./email');
+const origins = require('./origins');
+const accessTokens = require('./access-tokens');
 
 const TTL_MINUTES = 45;
 
@@ -14,11 +16,11 @@ function hashToken(token) {
 }
 
 function available() {
-  return !!email.current();
+  return !!email.current() && origins.available();
 }
 
 async function request(identifier, baseUrl) {
-  if (!available()) return;
+  if (!available() || !baseUrl) return;
   const needle = String(identifier || '').trim().toLowerCase();
   if (!needle) return;
   const user = users.findByUsername(needle) || users.findByEmail(needle);
@@ -49,6 +51,7 @@ function complete(token, password) {
   db.prepare('DELETE FROM reset_tokens WHERE id = ?').run(row.id);
   users.setPasswordHash(row.userId, hashPassword(password));
   db.prepare('DELETE FROM sessions WHERE user_id = ?').run(row.userId);
+  accessTokens.removeAllFor(row.userId);
 }
 
 module.exports = { available, request, complete };

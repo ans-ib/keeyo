@@ -1,4 +1,5 @@
 import { api } from './lib/api.js';
+import { parseDate } from './lib/dom.js';
 
 export const state = {
   me: null,
@@ -20,7 +21,7 @@ export function staleKeys() {
   const cutoff = Date.now() - STALE_DAYS * 86400000;
   return state.keys.filter((k) => {
     if (k.status !== 'active' && k.status !== 'backup') return false;
-    const last = new Date(k.verifiedAt || k.createdAt).getTime();
+    const last = parseDate(k.verifiedAt || k.createdAt).getTime();
     return Number.isFinite(last) && last < cutoff;
   });
 }
@@ -33,6 +34,8 @@ export const STATUS_LABEL = { active: 'Active', backup: 'Backup', lost: 'Lost', 
 
 export const keyById = (id) => state.keys.find((k) => k.id === id);
 
+export const keyByTag = (tag) => state.keys.find((k) => k.tagNo === tag);
+
 export const serviceById = (id) => state.services.find((s) => s.id === id);
 
 export const regsForKey = (id) => state.registrations.filter((r) => r.keyId === id);
@@ -41,12 +44,26 @@ export const regsForService = (id) => state.registrations.filter((r) => r.servic
 
 export const attachmentsForKey = (id) => state.attachments.filter((a) => a.keyId === id);
 
-export async function loadData() {
-  const [me, data] = await Promise.all([api('/me'), api('/data')]);
-  state.me = me;
+export const pendingDeletes = new Set();
+
+function setData(data) {
   state.keys = data.keys;
   state.services = data.services;
   state.registrations = data.registrations;
   state.catalog = data.catalog || [];
   state.attachments = data.attachments || [];
+  pendingDeletes.forEach((entry) => entry.apply());
+}
+
+let latestSync = 0;
+
+export async function syncData() {
+  const id = ++latestSync;
+  const data = await api('/data');
+  if (id === latestSync) setData(data);
+}
+
+export async function loadData() {
+  const [me] = await Promise.all([api('/me'), syncData()]);
+  state.me = me;
 }

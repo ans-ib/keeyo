@@ -92,6 +92,7 @@ function newTokenModal() {
       $$('#token-scope button', form).forEach((b) =>
         b.addEventListener('click', () => {
           scope = b.dataset.scope;
+          form.touched = true;
           $$('#token-scope button', form).forEach((x) => x.classList.toggle('selected', x === b));
         }));
       form.getScope = () => scope;
@@ -115,6 +116,7 @@ function showTokenModal(created) {
   openModal({
     title: 'Token created',
     submitLabel: 'Done',
+    stayOpenHint: 'Copy the token first — it is not shown again',
     bodyHTML: `
       <p class="small">Copy it now. Keeyo stores only a hash and cannot show it again.</p>
       <div class="field"><label>${esc(created.name)}</label>${copyField(created.token)}</div>

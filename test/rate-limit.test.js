@@ -10,9 +10,15 @@ const { call } = server;
 test.before(async () => {
   await server.start();
   await server.setupAdmin();
-  await server.signOut();
 });
 test.after(() => server.stop());
+
+test('guessing the password from inside a session is limited too', async () => {
+  const change = (current) => call('/me/password', { method: 'PUT', body: { current, next: 'testpass456' } });
+  for (let i = 0; i < 10; i++) assert.equal((await change('wrong-password')).status, 400);
+  assert.equal((await change('testpass123')).status, 429, 'even the right password waits for the window to pass');
+  await server.signOut();
+});
 
 test('the login limiter cannot be bypassed by spoofing X-Forwarded-For', async () => {
   let status = 0;

@@ -2,6 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
+const http = require('node:http');
 const net = require('node:net');
 const { createTestServer } = require('./helpers/server');
 
@@ -47,6 +48,30 @@ function startSmtp() {
     mock.port = mock.http.address().port;
     resolve();
   }));
+}
+
+function requestResetFrom(host, identifier) {
+  const target = new URL(server.base);
+  const body = JSON.stringify({ identifier });
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      host: target.hostname,
+      port: target.port,
+      path: '/api/reset/request',
+      method: 'POST',
+      headers: {
+        Host: host,
+        Origin: `http://${host}`,
+        'Content-Type': 'application/json',
+        'Content-Length': Buffer.byteLength(body),
+      },
+    }, (res) => {
+      res.resume();
+      res.on('end', () => resolve(res.statusCode));
+    });
+    req.on('error', reject);
+    req.end(body);
+  });
 }
 
 async function waitForMail(count) {
@@ -100,7 +125,9 @@ test('test email goes through the account address', async () => {
   const noEmail = await call('/admin/smtp/test', { method: 'POST', body: {} });
   assert.equal(noEmail.status, 400);
 
-  const setEmail = await call('/me/email', { method: 'PUT', body: { email: 'Admin@Example.Test' } });
+  const unconfirmed = await call('/me/email', { method: 'PUT', body: { email: 'Admin@Example.Test' } });
+  assert.equal(unconfirmed.status, 400, 'a new email address needs the password');
+  const setEmail = await call('/me/email', { method: 'PUT', body: { email: 'Admin@Example.Test', password: 'testpass123' } });
   assert.equal(setEmail.status, 200);
   assert.equal(setEmail.data.email, 'admin@example.test');
   assert.equal((await call('/me')).data.email, 'admin@example.test');
@@ -117,6 +144,10 @@ test('password reset round trip: request, link, complete, single use', async () 
   const unknown = await call('/reset/request', { body: { identifier: 'nobody' }, noCookie: true });
   assert.equal(unknown.status, 200);
   assert.equal(unknown.data.ok, true);
+
+  const accessToken = (await call('/tokens', { body: { name: 'Old script', scope: 'write' } })).data.token;
+  const withToken = () => call('/data', { headers: { Authorization: `Bearer ${accessToken}` }, noCookie: true });
+  assert.equal((await withToken()).status, 200);
 
   const mailCount = mock.messages.length;
   const r = await call('/reset/request', { body: { identifier: 'admin' }, noCookie: true });
@@ -137,6 +168,7 @@ test('password reset round trip: request, link, complete, single use', async () 
 
   const oldSession = await call('/me');
   assert.equal(oldSession.status, 401, 'reset revokes existing sessions');
+  assert.equal((await withToken()).status, 401, 'reset revokes access tokens');
   server.cookie = '';
 
   const oldPw = await call('/login', { body: { username: 'admin', password: 'testpass123' }, noCookie: true });
@@ -148,6 +180,15 @@ test('password reset round trip: request, link, complete, single use', async () 
   const login = await call('/login', { body: { username: 'admin', password: 'brand-new-pass-1' } });
   assert.equal(login.status, 200);
   assert.equal((await call('/me')).data.username, 'admin');
+});
+
+test('a forged Host header never ends up in a reset link', async () => {
+  const mailCount = mock.messages.length;
+  assert.equal(await requestResetFrom('evil.example', 'admin'), 200);
+  await waitForMail(mailCount + 1);
+  const message = mock.messages[mock.messages.length - 1];
+  assert.ok(!message.includes('evil.example'));
+  assert.ok(message.includes(`${server.base}/#/reset/`), 'the link uses the address the administrator signs in at');
 });
 
 test('reset by email address works and clearing SMTP disables the flow', async () => {

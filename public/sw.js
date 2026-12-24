@@ -1,4 +1,4 @@
-const VERSION = 'keeyo-v2.1.1';
+const VERSION = 'keeyo-v2.2.0';
 
 const SHELL = [
   '/',
@@ -23,6 +23,8 @@ const SHELL = [
   '/js/catalog.js',
   '/js/data/aaguids.js',
   '/js/data/models.js',
+  '/js/forms/backup.js',
+  '/js/forms/confirm-password.js',
   '/js/forms/identify.js',
   '/js/forms/key-form.js',
   '/js/forms/registration-form.js',
@@ -30,6 +32,7 @@ const SHELL = [
   '/js/icons.js',
   '/js/lib/api.js',
   '/js/lib/dom.js',
+  '/js/lib/offline-cache.js',
   '/js/lib/secret-notes.js',
   '/js/lib/webauthn.js',
   '/js/main.js',
@@ -56,7 +59,19 @@ const SHELL = [
   '/js/views/settings.js',
 ];
 
-const OFFLINE_API = ['/api/data', '/api/status', '/api/me'];
+const PRIVATE_API = ['/api/data', '/api/me'];
+const OFFLINE_API = [...PRIVATE_API, '/api/status'];
+
+async function forgetInventory() {
+  const cache = await caches.open(VERSION);
+  await Promise.all(PRIVATE_API.map((path) => cache.delete(path)));
+}
+
+async function keepCopy(request, path, res) {
+  if (path === '/api/status' && !(await res.clone().json()).authenticated) await forgetInventory();
+  const cache = await caches.open(VERSION);
+  await cache.put(request, res);
+}
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -78,10 +93,8 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok) {
-          const copy = res.clone();
-          caches.open(VERSION).then((c) => c.put(e.request, copy));
-        }
+        if (res.ok) e.waitUntil(keepCopy(e.request, url.pathname, res.clone()));
+        else if (res.status === 401) e.waitUntil(forgetInventory());
         return res;
       })
       .catch(() => caches.match(e.request))

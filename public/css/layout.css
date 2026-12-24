@@ -199,3 +199,8 @@
   .page { padding: 20px 16px 100px; }
   .page-head h1 { width: 100%; }
 }
+
+@media (max-width: 480px) {
+  .page-head .grow { display: none; }
+  .page-head .search-box { flex: 1 1 100%; }
+}
